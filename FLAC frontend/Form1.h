@@ -14,6 +14,7 @@ namespace FLACfrontend {
 	using namespace System::Diagnostics;
 	using namespace System::ComponentModel;
 	using namespace System::Collections;
+	using namespace System::Collections::Generic;
 	using namespace System::IO;
 	using namespace System::Windows::Forms;
 	using namespace System::Data;
@@ -1445,7 +1446,7 @@ namespace FLACfrontend {
 		String^ args = "-d ";
 		String^ fileTemp = "";
 		COORD c;
-		int numberOfFiles = lstFiles->Items->Count;
+//		int numberOfFiles = lstFiles->Items->Count;
 		int i;
 
 		// Retrieve settings
@@ -1460,6 +1461,22 @@ namespace FLACfrontend {
 //		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(txtCommandLine->Text)) args += txtCommandLine->Text + " ";
 		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(comboBoxCommandLine->Text)) args += comboBoxCommandLine->Text + " ";
 
+		// Filter out .wav files (case-insensitive)
+		List<String^>^ nonWavFiles = gcnew List<String^>();
+		for (int idx = 0; idx < lstFiles->Items->Count; idx++) {
+			String^ fileName = lstFiles->Items[idx]->ToString();
+			String^ ext = Path::GetExtension(fileName);
+			if (!String::Equals(ext, ".wav", StringComparison::OrdinalIgnoreCase)) {
+				nonWavFiles->Add(fileName);
+			}
+		}
+
+		// If no files remain after filtering, show message and exit immediately
+		if (nonWavFiles->Count == 0) {
+			MessageBox::Show("No files to decode (WAV files cannot be decoded).", "Nothing to decode", MessageBoxButtons::OK, MessageBoxIcon::Information);
+			return;
+		}
+
 		// Get console ready and populate process
 		FreeConsole();
 		AllocConsole();
@@ -1469,14 +1486,17 @@ namespace FLACfrontend {
 		p->StartInfo->FileName = command;
 		p->StartInfo->UseShellExecute = false;
 
+		int numberOfFiles = nonWavFiles->Count;
 
 		if (txtOutputDirectory->Text != "<< Same as input directory >>") {
 			// Process each file separately if output directory is specified
 			for (i = 0; i < numberOfFiles; i++) {
-				fileTemp = "" + lstFiles->Items[i];
+//				fileTemp = "" + lstFiles->Items[i];
+				fileTemp = "" + nonWavFiles[i];
 				fileTemp = txtOutputDirectory->Text + "\\" + fileTemp->Substring(fileTemp->LastIndexOf("\\"));
 				fileTemp = fileTemp->Substring(0, fileTemp->LastIndexOf(".")) + ".wav";
-				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + lstFiles->Items[i] + "\"";
+//				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + lstFiles->Items[i] + "\"";
+				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + nonWavFiles[i] + "\"";
 				p->Start();
 				p->WaitForExit();
 			}
@@ -1490,7 +1510,8 @@ namespace FLACfrontend {
 					p->WaitForExit();
 					fileargs = "";
 				}
-				fileargs += "\"" + lstFiles->Items[i] + "\" ";
+//				fileargs += "\"" + lstFiles->Items[i] + "\" ";
+				fileargs += "\"" + nonWavFiles[i] + "\" ";
 			}
 			// Run remainder
 			p->StartInfo->Arguments = args + fileargs;
