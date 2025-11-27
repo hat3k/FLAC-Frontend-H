@@ -41,7 +41,8 @@ namespace FLACfrontend {
 			this->AdvDialog = (gcnew Advanced_options());
 			this->PreferencesDialog = gcnew Preferences();
 			this->CommandLineHelpDialog = gcnew CommandLineHelp();
-			this->programVersion = "2.2 build 20250603";
+			this->programVersion = "2.2 build 20251127";
+			this->ignoredVersion = nullptr;
 
 			comboBoxCommandLine->Validated += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_Validated);
 			comboBoxCommandLine->Leave += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_Leave);
@@ -161,143 +162,8 @@ namespace FLACfrontend {
 
 
 	private: System::ComponentModel::IContainer^ components;
-
-	private: void SaveSettings(String^ path) {
-		try {
-			StreamWriter^ writer = gcnew StreamWriter(path);
-			writer->WriteLine("CompressionLevel: " + tbLevel->Value.ToString());
-			writer->WriteLine("VerifyAfterEncoding: " + chkVerify->Checked.ToString());
-			writer->WriteLine("ReplayGainEnabled: " + chkReplayGain->Checked.ToString());
-			writer->WriteLine("OptionP: " + checkBoxOptionP->Checked.ToString());
-			writer->WriteLine("OptionE: " + checkBoxOptionE->Checked.ToString());
-			writer->WriteLine("OptionMT: " + checkBoxOptionMT->Checked.ToString());
-			writer->WriteLine("MTThreads: " + textBoxMT->Text);
-			writer->WriteLine("AddPrefix: " + checkBoxAddPrefix->Checked.ToString());
-			writer->WriteLine("PrefixUser: " + textBoxPrefixUser->Text);
-			writer->WriteLine("OptionR: " + checkBoxOptionR->Checked.ToString());
-			writer->WriteLine("RLevel: " + trackBarR->Value.ToString());
-			writer->WriteLine("NoPadding: " + checkBoxNoPadding->Checked.ToString());
-//			writer->WriteLine("ExactRice: " + checkBoxExactRice->Checked.ToString());
-//			writer->WriteLine("RiceParameterSearch: " + checkBoxRiceParameterSearch->Checked.ToString());
-			writer->WriteLine("Overwrite: " + checkBoxOverwrite->Checked.ToString());
-			writer->WriteLine("CheckForUpdatesOnStartup: " + this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked.ToString());
-			writer->WriteLine("IgnoredVersion: " + ignoredVersion);
-			writer->WriteLine("DontPreserveTimestampsPermissions: " + this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked.ToString());
-//			writer->WriteLine("IgnoreReadOnly: " + this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked.ToString());
-			writer->WriteLine("EnableCommandLine: " + checkCommandLine->Checked.ToString());
-			writer->WriteLine("SaveCommandLineHistory: " + this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked.ToString());
-			writer->WriteLine("CommandLineHistoryLimit: " + this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value.ToString());
-//			writer->WriteLine("CommandLineOptions: " + txtCommandLine->Text);
-			writer->WriteLine("CommandLineOptions: " + comboBoxCommandLine->Text);
-
-			if (PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
-				for each(String ^ cmd in comboBoxCommandLine->Items) {
-					writer->WriteLine("CommandLineHistory: " + cmd);
-				}
-			}
-			delete writer;
-		}
-		catch (Exception^ ex) {
-			MessageBox::Show(
-				"Failed to save settings file:\n" + ex->Message,
-				"Error",
-				MessageBoxButtons::OK,
-				MessageBoxIcon::Error
-			);
-		}
-	}
-
-	private: void LoadSettings(String^ path) {
-		if (File::Exists(path)) {
-			StreamReader^ reader = gcnew StreamReader(path);
-
-			while (!reader->EndOfStream) {
-				String^ line = reader->ReadLine();
-				array<String^>^ parts = line->Split(':');
-				if (parts->Length == 2) {
-					String^ key = parts[0]->Trim();
-					String^ value = parts[1]->Trim();
-
-					if (key == "CompressionLevel") {
-						tbLevel->Value = Int32::Parse(value);
-					}
-					else if (key == "VerifyAfterEncoding") {
-						chkVerify->Checked = Boolean::Parse(value);
-					}
-					else if (key == "ReplayGainEnabled") {
-						chkReplayGain->Checked = Boolean::Parse(value);
-					}
-					else if (key == "OptionP") {
-						checkBoxOptionP->Checked = Boolean::Parse(value);
-					}
-					else if (key == "OptionE") {
-						checkBoxOptionE->Checked = Boolean::Parse(value);
-					}
-					else if (key == "OptionMT") {
-						checkBoxOptionMT->Checked = Boolean::Parse(value);
-					}
-					else if (key == "MTThreads") {
-						textBoxMT->Text = value;
-					}
-					else if (key == "AddPrefix") {
-						checkBoxAddPrefix->Checked = Boolean::Parse(value);
-					}
-					else if (key == "PrefixUser") {
-						textBoxPrefixUser->Text = value;
-					}
-					else if (key == "OptionR") {
-						checkBoxOptionR->Checked = Boolean::Parse(value);
-					}
-					else if (key == "RLevel") {
-						trackBarR->Value = Int32::Parse(value);
-					}
-					else if (key == "NoPadding") {
-						checkBoxNoPadding->Checked = Boolean::Parse(value);
-					}
-//					else if (key == "ExactRice") {
-//						checkBoxExactRice->Checked = Boolean::Parse(value);
-//					}
-//					else if (key == "RiceParameterSearch") {
-//						checkBoxRiceParameterSearch->Checked = Boolean::Parse(value);
-//					}
-					else if (key == "Overwrite") {
-						checkBoxOverwrite->Checked = Boolean::Parse(value);
-					}
-					else if (key == "CheckForUpdatesOnStartup") {
-						this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked = Boolean::Parse(value);
-					}
-					else if (key == "IgnoredVersion") {
-						ignoredVersion = value;
-					}
-					else if (key == "DontPreserveTimestampsPermissions") {
-						this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked = Boolean::Parse(value);
-					}
-//					else if (key == "IgnoreReadOnly") {
-//						this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked = Boolean::Parse(value);
-//					}
-					else if (key == "EnableCommandLine") {
-						checkCommandLine->Checked = Boolean::Parse(value);
-					}
-					else if (key == "SaveCommandLineHistory") {
-						this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked = Boolean::Parse(value);
-					}
-					else if (key == "CommandLineHistoryLimit") {
-						this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value = Int32::Parse(value);
-					}
-//					else if (key == "CommandLineOptions") {
-//						txtCommandLine->Text = value;
-//					}
-					else if (key == "CommandLineOptions") {
-						comboBoxCommandLine->Text = value;
-					}
-					else if (key == "CommandLineHistory" && PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
-						comboBoxCommandLine->Items->Add(value);
-					}
-				}
-			}
-			reader->Close();
-		}
-	}
+	private: String^ programVersion;
+	private: String^ ignoredVersion;
 
 	protected:
 
@@ -1105,8 +971,202 @@ namespace FLACfrontend {
 		}
 #pragma endregion
 
-	private: String^ programVersion;
-	private: String^ ignoredVersion;
+	private: void SaveSettings(String^ path) {
+		try {
+			StreamWriter^ writer = gcnew StreamWriter(path);
+			writer->WriteLine("CompressionLevel: " + tbLevel->Value.ToString());
+			writer->WriteLine("VerifyAfterEncoding: " + chkVerify->Checked.ToString());
+			writer->WriteLine("ReplayGainEnabled: " + chkReplayGain->Checked.ToString());
+			writer->WriteLine("OptionP: " + checkBoxOptionP->Checked.ToString());
+			writer->WriteLine("OptionE: " + checkBoxOptionE->Checked.ToString());
+			writer->WriteLine("OptionMT: " + checkBoxOptionMT->Checked.ToString());
+			writer->WriteLine("MTThreads: " + textBoxMT->Text);
+			writer->WriteLine("AddPrefix: " + checkBoxAddPrefix->Checked.ToString());
+			writer->WriteLine("PrefixUser: " + textBoxPrefixUser->Text);
+			writer->WriteLine("OptionR: " + checkBoxOptionR->Checked.ToString());
+			writer->WriteLine("RLevel: " + trackBarR->Value.ToString());
+			writer->WriteLine("NoPadding: " + checkBoxNoPadding->Checked.ToString());
+			//			writer->WriteLine("ExactRice: " + checkBoxExactRice->Checked.ToString());
+			//			writer->WriteLine("RiceParameterSearch: " + checkBoxRiceParameterSearch->Checked.ToString());
+			writer->WriteLine("Overwrite: " + checkBoxOverwrite->Checked.ToString());
+			writer->WriteLine("CheckForUpdatesOnStartup: " + this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked.ToString());
+			writer->WriteLine("IgnoredVersion: " + ignoredVersion);
+			writer->WriteLine("DontPreserveTimestampsPermissions: " + this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked.ToString());
+			//			writer->WriteLine("IgnoreReadOnly: " + this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked.ToString());
+			writer->WriteLine("EnableCommandLine: " + checkCommandLine->Checked.ToString());
+			writer->WriteLine("SaveCommandLineHistory: " + this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked.ToString());
+			writer->WriteLine("CommandLineHistoryLimit: " + this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value.ToString());
+			//			writer->WriteLine("CommandLineOptions: " + txtCommandLine->Text);
+			writer->WriteLine("CommandLineOptions: " + comboBoxCommandLine->Text);
+
+			if (PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
+				for each(String ^ cmd in comboBoxCommandLine->Items) {
+					writer->WriteLine("CommandLineHistory: " + cmd);
+				}
+			}
+			delete writer;
+		}
+		catch (Exception^ ex) {
+			MessageBox::Show(
+				"Failed to save settings file:\n" + ex->Message,
+				"Error",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Error
+			);
+		}
+	}
+	private: void LoadSettings(String^ path) {
+		if (File::Exists(path)) {
+			StreamReader^ reader = gcnew StreamReader(path);
+
+			while (!reader->EndOfStream) {
+				String^ line = reader->ReadLine();
+				array<String^>^ parts = line->Split(':');
+				if (parts->Length == 2) {
+					String^ key = parts[0]->Trim();
+					String^ value = parts[1]->Trim();
+
+					if (key == "CompressionLevel") {
+						tbLevel->Value = Int32::Parse(value);
+					}
+					else if (key == "VerifyAfterEncoding") {
+						chkVerify->Checked = Boolean::Parse(value);
+					}
+					else if (key == "ReplayGainEnabled") {
+						chkReplayGain->Checked = Boolean::Parse(value);
+					}
+					else if (key == "OptionP") {
+						checkBoxOptionP->Checked = Boolean::Parse(value);
+					}
+					else if (key == "OptionE") {
+						checkBoxOptionE->Checked = Boolean::Parse(value);
+					}
+					else if (key == "OptionMT") {
+						checkBoxOptionMT->Checked = Boolean::Parse(value);
+					}
+					else if (key == "MTThreads") {
+						textBoxMT->Text = value;
+					}
+					else if (key == "AddPrefix") {
+						checkBoxAddPrefix->Checked = Boolean::Parse(value);
+					}
+					else if (key == "PrefixUser") {
+						textBoxPrefixUser->Text = value;
+					}
+					else if (key == "OptionR") {
+						checkBoxOptionR->Checked = Boolean::Parse(value);
+					}
+					else if (key == "RLevel") {
+						trackBarR->Value = Int32::Parse(value);
+					}
+					else if (key == "NoPadding") {
+						checkBoxNoPadding->Checked = Boolean::Parse(value);
+					}
+					//					else if (key == "ExactRice") {
+					//						checkBoxExactRice->Checked = Boolean::Parse(value);
+					//					}
+					//					else if (key == "RiceParameterSearch") {
+					//						checkBoxRiceParameterSearch->Checked = Boolean::Parse(value);
+					//					}
+					else if (key == "Overwrite") {
+						checkBoxOverwrite->Checked = Boolean::Parse(value);
+					}
+					else if (key == "CheckForUpdatesOnStartup") {
+						this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked = Boolean::Parse(value);
+					}
+					else if (key == "IgnoredVersion") {
+						ignoredVersion = value;
+					}
+					else if (key == "DontPreserveTimestampsPermissions") {
+						this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked = Boolean::Parse(value);
+					}
+					//					else if (key == "IgnoreReadOnly") {
+					//						this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked = Boolean::Parse(value);
+					//					}
+					else if (key == "EnableCommandLine") {
+						checkCommandLine->Checked = Boolean::Parse(value);
+					}
+					else if (key == "SaveCommandLineHistory") {
+						this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked = Boolean::Parse(value);
+					}
+					else if (key == "CommandLineHistoryLimit") {
+						this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value = Int32::Parse(value);
+					}
+					//					else if (key == "CommandLineOptions") {
+					//						txtCommandLine->Text = value;
+					//					}
+					else if (key == "CommandLineOptions") {
+						comboBoxCommandLine->Text = value;
+					}
+					else if (key == "CommandLineHistory" && PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
+						comboBoxCommandLine->Items->Add(value);
+					}
+				}
+			}
+			reader->Close();
+		}
+	}
+	private: void CheckForUpdate(){
+		try {
+			// Enable modern TLS protocols for secure connection
+			ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(3072 | 768 | 192); // TLS 1.0, 1.1 and 1.2
+
+			// Download latest version string from GitHub
+			WebClient^ client = gcnew WebClient();
+			String^ latestFullVersion = client->DownloadString("https://raw.githubusercontent.com/hat3k/FLAC-Frontend-H/master/version.txt")->Trim();
+
+			// Get current version from programVersion field
+			String^ currentFullVersion = this->programVersion;
+			Version^ current = ParseVersion(currentFullVersion);
+			Version^ latest = ParseVersion(latestFullVersion);
+
+			// Compare versions
+			if (latest != nullptr && current != nullptr && latest > current){
+				// Check if this version was already ignored
+				if (ignoredVersion != nullptr && ignoredVersion == latestFullVersion){
+					return; // Skip showing dialog
+				}
+
+				// Show update dialog with "Cancel = Ignore" option
+				System::Windows::Forms::DialogResult result = MessageBox::Show(
+					this,
+					"A new version is available!\n\nCurrent version:\t" + currentFullVersion + "\nLatest version:\t" + latestFullVersion + "\n\nNote: Click 'Cancel' to ignore this version." + "\n\nDo you want to open the releases page?",
+					"Update",
+					MessageBoxButtons::YesNoCancel,
+					MessageBoxIcon::Information
+				);
+
+				if (result == ::DialogResult::Yes) {
+					// Open releases page
+					Process::Start("https://github.com/hat3k/FLAC-Frontend-H/releases");
+				}
+				else if (result == ::DialogResult::Cancel) {
+					// User clicked "Cancel = Ignore this version"
+					ignoredVersion = latestFullVersion;
+					SaveSettings("settings.txt"); // Save ignored version
+				}
+			}
+		}
+		catch (Exception^ ex) {
+			// Show error message if network or protocol issues occur
+			MessageBox::Show("Error checking for updates:\n" + ex->Message, "Network Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
+		}
+	}
+	private: Version^ ParseVersion(String^ versionStr)
+	{
+		array<String^>^ parts = versionStr->Split(' ');
+
+		if (parts->Length >= 3 && parts[1] == "build")
+		{
+			int buildNumber;
+
+			if (Int32::TryParse(parts[2], buildNumber))
+			{
+				return gcnew Version(parts[0] + "." + buildNumber);
+			}
+		}
+		return nullptr;
+	}
 	private: System::String^ GetFlacVersion() {
 		Process^ p = gcnew Process();
 		p->StartInfo->FileName = "tools/flac.exe";
@@ -1656,68 +1716,6 @@ namespace FLACfrontend {
 		}
 	}
 
-private: void CheckForUpdate()
-{
-	try {
-		// Enable modern TLS protocols for secure connection
-		ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(3072 | 768 | 192); // TLS 1.0, 1.1 and 1.2
-
-		// Download latest version string from GitHub
-		WebClient^ client = gcnew WebClient();
-		String^ latestFullVersion = client->DownloadString("https://raw.githubusercontent.com/hat3k/FLAC-Frontend-H/master/version.txt")->Trim();
-
-		// Get current version from programVersion field
-		String^ currentFullVersion = this->programVersion;
-		Version^ current = ParseVersion(currentFullVersion);
-		Version^ latest = ParseVersion(latestFullVersion);
-
-		// Compare versions
-		if (latest != nullptr && current != nullptr && latest > current)
-		{
-			// Check if this version was already ignored
-			if (ignoredVersion != nullptr && ignoredVersion == latestFullVersion)
-			{
-				return; // Skip showing dialog
-			}
-
-			// Show update dialog with "Cancel = Ignore" option
-			System::Windows::Forms::DialogResult result = MessageBox::Show(
-				"A new version is available!\n\nCurrent version:\t" + currentFullVersion + "\nLatest version:\t" + latestFullVersion + "\n\nNote: Click 'Cancel' to ignore this version." + "\n\nDo you want to open the releases page?",
-				"Update",
-				MessageBoxButtons::YesNoCancel,
-				MessageBoxIcon::Information
-			);
-
-			if (result == ::DialogResult::Yes) {
-				// Open releases page
-				Process::Start("https://github.com/hat3k/FLAC-Frontend-H/releases");
-			}
-			else if (result == ::DialogResult::Cancel) {
-				// User clicked "Cancel = Ignore this version"
-				ignoredVersion = latestFullVersion;
-				SaveSettings("settings.txt"); // Save ignored version
-			}
-		}
-	}
-	catch (Exception^ ex) {
-		// Show error message if network or protocol issues occur
-		MessageBox::Show("Error checking for updates:\n" + ex->Message, "Network Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
-	}
-}
-
-private: Version^ ParseVersion(String^ versionStr)
-{
-	array<String^>^ parts = versionStr->Split(' ');
-	if (parts->Length >= 3 && parts[1] == "build")
-	{
-		int buildNumber;
-		if (Int32::TryParse(parts[2], buildNumber))
-		{
-			return gcnew Version(parts[0] + "." + buildNumber);
-		}
-	}
-	return nullptr;
-}
 	private: System::Void Form1_Load(System::Object^ sender, System::EventArgs^ e) {
 		Environment::CurrentDirectory = Application::StartupPath;
 		LoadSettings("settings.txt");
@@ -1738,10 +1736,13 @@ private: Version^ ParseVersion(String^ versionStr)
 		}
 	}
 	private: System::Void Form1_Shown(System::Object^ sender, System::EventArgs^ e) {
+		this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->CheckedChanged += gcnew System::EventHandler(this, &FLACfrontend::Form1::checkBoxCheckForUpdatesOnStartup_CheckedChanged);
+
 		if (this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked) {
 			CheckForUpdate();
 		}
 	}
+
 	private: System::Void checkBoxOptionP_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
 	}
 	private: System::Void checkBoxOptionE_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
@@ -1805,6 +1806,15 @@ private: Version^ ParseVersion(String^ versionStr)
 			while (comboBoxCommandLine->Items->Count > PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value) {
 				comboBoxCommandLine->Items->RemoveAt(comboBoxCommandLine->Items->Count - 1);
 			}
+		}
+	}
+	private: System::Void checkBoxCheckForUpdatesOnStartup_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
+		if (this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked) {
+			CheckForUpdate();
+		}
+		else {
+			ignoredVersion = nullptr;
+			SaveSettings("settings.txt");
 		}
 	}
 	private: System::Void checkBoxSaveCommandLineHistory_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
