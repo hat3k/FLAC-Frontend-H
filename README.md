@@ -1,4 +1,4 @@
-<p align="center"><img src="https://ptpimg.me/uhy8u7.png"></p>
+<img width="495" height="695" alt="YVl2Fy0SyhU" src="https://github.com/user-attachments/assets/df44fa30-370b-4ce9-b447-c4ef421be38c" />
 
 <b>Changes made compared to original FLAC Frontend 2.1:</b>
 
