@@ -1,28 +1,37 @@
-<img src="https://github.com/user-attachments/assets/df44fa30-370b-4ce9-b447-c4ef421be38c" />
+<img src="https://github.com/user-attachments/assets/682ff289-e0fe-47ac-a340-c004661c90d7" />
 
-<b>Changes made compared to original FLAC Frontend 2.1:</b>
+![GitHub all releases](https://img.shields.io/github/downloads/hat3k/FLAC-Frontend-H/total)
 
-<b>Added:</b>
-* Versions of flac.exe and metaflac.exe are 1.5.0
+### Changes made compared to original FLAC Frontend 2.1:
+
+#### Added:
+* Versions of `flac.exe` and `metaflac.exe` are 1.5.0
     * You may use any build starting version 1.5.0
-    * To use your builds, copy flac.exe and metaflac.exe to "tools" folder
-    * FLAC build version is shown in "About" form
+    * To use your builds, copy `flac.exe` and `metaflac.exe` to `tools` folder
+    * FLAC build version is shown in `About` form
 * Additional compression options
 * Multithreading option
 * Ability to autosave some settings
-    * Settings like "-p", "-e" or command line options are autosaved on app close
-    * They are stored in a "settings.txt"  
+    * Settings like `-p`, `-e` or command line options are autosaved on app close
+    * They are stored in a `settings.txt`  
 * Ability to overwrite existing files (useful for re-encoding purposes)
-* Ability not to preserve timestamps and permissions (do not copy 'read-only' attribute) (visit 'Preferences')
-* Command-line options history may be saved (visit 'Preferences')
-* Abilty to check for updates on startup (visit 'Preferences')
+* Ability not to preserve timestamps and permissions (do not copy 'read-only' attribute) *(visit `Preferences`)*
+* Command-line options history may be saved *(visit `Preferences`)*
+* Abilty to check for updates on startup *(visit `Preferences`)*
+* Ability to set process priority for `flac.exe` and `metaflac.exe` *(visit `Preferences`)*
 
-<b>Removed/Moved:</b>
+#### Removed/Moved:
 * Advanced options window
     * These options are moved to main window
     * CL options are now saved, so it's better to have them in sight
 
-![GitHub all releases](https://img.shields.io/github/downloads/hat3k/FLAC-Frontend-H/total)
+
+#### Preferences window:
+<img src="https://github.com/user-attachments/assets/859f2520-8347-409f-b4e0-27084001f8ee" />
+
+#### Command line help window:
+<img src="https://github.com/user-attachments/assets/e6581777-d1be-46eb-8e24-52312cd9af0e" />
+
 
 ---------------------------------------------------------------------------
 ------                          COPYRIGHT                            ------
