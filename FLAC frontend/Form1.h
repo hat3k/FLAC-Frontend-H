@@ -998,6 +998,7 @@ namespace FLACfrontend {
 			writer->WriteLine("CommandLineHistoryLimit: " + this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value.ToString());
 			//			writer->WriteLine("CommandLineOptions: " + txtCommandLine->Text);
 			writer->WriteLine("CommandLineOptions: " + comboBoxCommandLine->Text);
+	 		writer->WriteLine("ProcessPriority: " + this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex.ToString());
 
 			if (PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
 				for each(String ^ cmd in comboBoxCommandLine->Items) {
@@ -1101,9 +1102,25 @@ namespace FLACfrontend {
 					else if (key == "CommandLineHistory" && PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
 						comboBoxCommandLine->Items->Add(value);
 					}
+					else if (key == "ProcessPriority") {
+ 						int idx = Int32::Parse(value);
+ 						if (idx >= 0 && idx < this->PreferencesDialog->comboBoxProcessPriority->Items->Count) {
+ 							this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex = idx;
+						}
+					}
 				}
 			}
 			reader->Close();
+		}
+	}
+	private: System::Diagnostics::ProcessPriorityClass GetSelectedPriority() {
+		switch (this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex) {
+			case 0: return System::Diagnostics::ProcessPriorityClass::Idle;
+			case 1: return System::Diagnostics::ProcessPriorityClass::BelowNormal;
+			case 2: return System::Diagnostics::ProcessPriorityClass::Normal;
+			case 3: return System::Diagnostics::ProcessPriorityClass::AboveNormal;
+			case 4: return System::Diagnostics::ProcessPriorityClass::High;
+			default: return System::Diagnostics::ProcessPriorityClass::Normal;
 		}
 	}
 	private: void CheckForUpdate(){
@@ -1429,6 +1446,7 @@ namespace FLACfrontend {
 				fileTemp = fileTemp->Substring(0, fileTemp->LastIndexOf(".")) + ext;
 				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + lstFiles->Items[i] + "\"";
 				p->Start();
+ 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 				p->WaitForExit();
 			}
 		}
@@ -1439,6 +1457,7 @@ namespace FLACfrontend {
 				if (i % 50 == 49) {
 					p->StartInfo->Arguments = args + fileargs;
 					p->Start();
+ 					try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 					p->WaitForExit();
 					fileargs = "";
 				}
@@ -1447,6 +1466,7 @@ namespace FLACfrontend {
 			// Run remainder
 			p->StartInfo->Arguments = args + fileargs;
 			p->Start();
+ 			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 			p->WaitForExit();
 		}
 		else {
@@ -1456,6 +1476,7 @@ namespace FLACfrontend {
 				if (i % 50 == 49) {
 					p->StartInfo->Arguments = args + fileargs;
 					p->Start();
+ 					try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 					p->WaitForExit();
 					fileargs = "";
 				}
@@ -1464,6 +1485,7 @@ namespace FLACfrontend {
 			// Run remainder
 			p->StartInfo->Arguments = args + fileargs;
 			p->Start();
+ 			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 			p->WaitForExit();
 		}
 
@@ -1489,6 +1511,7 @@ namespace FLACfrontend {
 			}
 			p->StartInfo->Arguments = args + fileargs;
 			p->Start();
+ 			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 			p->WaitForExit();
 		}
 
@@ -1558,6 +1581,7 @@ namespace FLACfrontend {
 //				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + lstFiles->Items[i] + "\"";
 				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + nonWavFiles[i] + "\"";
 				p->Start();
+ 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 				p->WaitForExit();
 			}
 		}
@@ -1567,6 +1591,7 @@ namespace FLACfrontend {
 				if (i % 50 == 49) {
 					p->StartInfo->Arguments = args + fileargs;
 					p->Start();
+ 					try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 					p->WaitForExit();
 					fileargs = "";
 				}
@@ -1576,6 +1601,7 @@ namespace FLACfrontend {
 			// Run remainder
 			p->StartInfo->Arguments = args + fileargs;
 			p->Start();
+			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 			p->WaitForExit();
 		}
 
@@ -1613,6 +1639,7 @@ namespace FLACfrontend {
 			if (i % 50 == 49) {
 				p->StartInfo->Arguments = args + fileargs;
 				p->Start();
+ 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 				p->WaitForExit();
 				fileargs = "";
 			}
@@ -1622,6 +1649,7 @@ namespace FLACfrontend {
 		// Run remainder
 		p->StartInfo->Arguments = args + fileargs;
 		p->Start();
+ 		try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 		p->WaitForExit();
 
 		// Add pause to let console window stay
@@ -1656,6 +1684,7 @@ namespace FLACfrontend {
 			if (i % 50 == 49) {
 				p->StartInfo->Arguments = args + fileargs;
 				p->Start();
+ 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 				p->WaitForExit();
 				fileargs = "";
 			}
@@ -1665,6 +1694,7 @@ namespace FLACfrontend {
 		// Run remainder
 		p->StartInfo->Arguments = args + fileargs;
 		p->Start();
+ 		try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
 		p->WaitForExit();
 
 		// Add pause to let console window stay
