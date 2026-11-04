@@ -1,38 +1,61 @@
 #pragma once
-
 using namespace System;
 using namespace System::ComponentModel;
-using namespace System::Collections;
 using namespace System::Windows::Forms;
-using namespace System::Data;
 using namespace System::Drawing;
 
 namespace FLACfrontend {
+
 	/// <summary>
-	/// Summary for Preferences
+	/// Preferences dialog. The form only edits UI state; Form1 reads/writes settings.txt.
 	/// </summary>
 	public ref class Preferences : public System::Windows::Forms::Form
 	{
 	public:
+
+		// =====================================================================
+		//  CONSTRUCTOR
+		// =====================================================================
+
 		Preferences(void)
 		{
 			InitializeComponent();
-			//
-			// Set default process priority to Normal (index 2) after designer initialization
-			//
+
+			// Default process priority: Normal (index 2).
 			if (this->comboBoxProcessPriority != nullptr)
 			{
 				this->comboBoxProcessPriority->SelectedIndex = 2;
 			}
-			//
-			//TODO: Add the constructor code here
-			//
 		}
 
+		// =====================================================================
+		//  PUBLIC EVENTS
+		// =====================================================================
+
+		// Raised when the "Show 'View Tags' button" checkbox changes.
+		event System::EventHandler^ ShowViewTagsButtonChanged;
+
+		// =====================================================================
+		//  PUBLIC CONTROLS USED BY FORM1
+		// =====================================================================
+
+		System::Windows::Forms::CheckBox^ checkBoxCheckForUpdatesOnStartup;
+		System::Windows::Forms::CheckBox^ checkBoxDontPreserveTimestampsPermissions;
+		System::Windows::Forms::CheckBox^ checkBoxSaveCommandLineHistory;
+		System::Windows::Forms::NumericUpDown^ numericUpDownCommandLineHistoryLimit;
+		System::Windows::Forms::CheckBox^ checkBoxIgnoreReadOnly;
+		System::Windows::Forms::ComboBox^ comboBoxProcessPriority;
+		System::Windows::Forms::CheckBox^ checkBoxDoNotAddDuplicatesToList;
+		System::Windows::Forms::CheckBox^ checkBoxPreferences_Show_View_Tags_Button;
+		System::Windows::Forms::CheckBox^ checkBoxPreferences_Show_View_Tags_Window;
+		System::Windows::Forms::CheckBox^ checkBoxPreferences_Parallel_Tags_Reading;
+
 	protected:
-		/// <summary>
-		/// Clean up any resources being used.
-		/// </summary>
+
+		// =====================================================================
+		//  DESTRUCTOR
+		// =====================================================================
+
 		~Preferences()
 		{
 			if (components)
@@ -40,36 +63,28 @@ namespace FLACfrontend {
 				delete components;
 			}
 		}
-	public: System::Windows::Forms::CheckBox^ checkBoxCheckForUpdatesOnStartup;
-	public: System::Windows::Forms::CheckBox^ checkBoxDontPreserveTimestampsPermissions;
-	public: System::Windows::Forms::CheckBox^ checkBoxSaveCommandLineHistory;
-	public: System::Windows::Forms::NumericUpDown^ numericUpDownCommandLineHistoryLimit;
-	public: System::Windows::Forms::CheckBox^ checkBoxIgnoreReadOnly;
-
-	private: System::Windows::Forms::Button^ buttonOkPreferences;
-
-	private: System::Windows::Forms::ToolTip^ toolTipPreferences;
-	public: System::Windows::Forms::ComboBox^  comboBoxProcessPriority;
-
-	private: System::Windows::Forms::Label^  labelProcessPriority;
-
-	private: System::ComponentModel::IContainer^ components;
 
 	private:
-		/// <summary>
-		/// Required designer variable.
-		/// </summary>
 
+		// =====================================================================
+		//  PRIVATE CONTROLS AND DESIGNER STATE
+		// =====================================================================
+
+		System::Windows::Forms::Button^ buttonOkPreferences;
+		System::Windows::Forms::ToolTip^ toolTipPreferences;
+		System::Windows::Forms::Label^ labelProcessPriority;
+		System::Windows::Forms::GroupBox^ groupBoxPreferences_Tags;
+		System::ComponentModel::IContainer^ components;
 
 #pragma region Windows Form Designer generated code
-/// <summary>
-/// Required method for Designer support - do not modify
-/// the contents of this method with the code editor.
-/// </summary>
+		/// <summary>
+		/// Required method for Designer support - do not modify
+		/// the contents of this method with the code editor.
+		/// </summary>
 		void InitializeComponent(void)
 		{
 			this->components = (gcnew System::ComponentModel::Container());
-			System::ComponentModel::ComponentResourceManager^  resources = (gcnew System::ComponentModel::ComponentResourceManager(Preferences::typeid));
+			System::ComponentModel::ComponentResourceManager^ resources = (gcnew System::ComponentModel::ComponentResourceManager(Preferences::typeid));
 			this->checkBoxCheckForUpdatesOnStartup = (gcnew System::Windows::Forms::CheckBox());
 			this->checkBoxDontPreserveTimestampsPermissions = (gcnew System::Windows::Forms::CheckBox());
 			this->checkBoxSaveCommandLineHistory = (gcnew System::Windows::Forms::CheckBox());
@@ -77,9 +92,15 @@ namespace FLACfrontend {
 			this->checkBoxIgnoreReadOnly = (gcnew System::Windows::Forms::CheckBox());
 			this->buttonOkPreferences = (gcnew System::Windows::Forms::Button());
 			this->toolTipPreferences = (gcnew System::Windows::Forms::ToolTip(this->components));
+			this->checkBoxDoNotAddDuplicatesToList = (gcnew System::Windows::Forms::CheckBox());
+			this->checkBoxPreferences_Show_View_Tags_Window = (gcnew System::Windows::Forms::CheckBox());
 			this->comboBoxProcessPriority = (gcnew System::Windows::Forms::ComboBox());
 			this->labelProcessPriority = (gcnew System::Windows::Forms::Label());
-			(cli::safe_cast<System::ComponentModel::ISupportInitialize^  >(this->numericUpDownCommandLineHistoryLimit))->BeginInit();
+			this->groupBoxPreferences_Tags = (gcnew System::Windows::Forms::GroupBox());
+			this->checkBoxPreferences_Show_View_Tags_Button = (gcnew System::Windows::Forms::CheckBox());
+			this->checkBoxPreferences_Parallel_Tags_Reading = (gcnew System::Windows::Forms::CheckBox());
+			(cli::safe_cast<System::ComponentModel::ISupportInitialize^>(this->numericUpDownCommandLineHistoryLimit))->BeginInit();
+			this->groupBoxPreferences_Tags->SuspendLayout();
 			this->SuspendLayout();
 			// 
 			// checkBoxCheckForUpdatesOnStartup
@@ -90,11 +111,8 @@ namespace FLACfrontend {
 			this->checkBoxCheckForUpdatesOnStartup->Size = System::Drawing::Size(163, 17);
 			this->checkBoxCheckForUpdatesOnStartup->TabIndex = 0;
 			this->checkBoxCheckForUpdatesOnStartup->Text = L"Check for updates on startup";
-			this->toolTipPreferences->SetToolTip(this->checkBoxCheckForUpdatesOnStartup, L"Automatically check for updates at startup.\r\nCheck for updates immediately when r" 
-				L"e-enabled.\r\n\r\nThis feature might fail on Windows XP due to outdated TLS protocol" 
-				L"s.");
+			this->toolTipPreferences->SetToolTip(this->checkBoxCheckForUpdatesOnStartup, L"Automatically check for updates at startup.\r\nCheck for updates immediately when re-enabled.\r\n\r\nThis feature might fail on Windows XP due to outdated TLS protocols.");
 			this->checkBoxCheckForUpdatesOnStartup->UseVisualStyleBackColor = true;
-			this->checkBoxCheckForUpdatesOnStartup->CheckedChanged += gcnew System::EventHandler(this, &Preferences::checkBoxCheckForUpdatesOnStartup_CheckedChanged);
 			// 
 			// checkBoxDontPreserveTimestampsPermissions
 			// 
@@ -103,10 +121,9 @@ namespace FLACfrontend {
 			this->checkBoxDontPreserveTimestampsPermissions->Name = L"checkBoxDontPreserveTimestampsPermissions";
 			this->checkBoxDontPreserveTimestampsPermissions->Size = System::Drawing::Size(228, 17);
 			this->checkBoxDontPreserveTimestampsPermissions->TabIndex = 1;
-			this->checkBoxDontPreserveTimestampsPermissions->Text = L"Don\'t preserve timestamps and permissions";
+			this->checkBoxDontPreserveTimestampsPermissions->Text = L"Don't preserve timestamps and permissions";
 			this->toolTipPreferences->SetToolTip(this->checkBoxDontPreserveTimestampsPermissions, resources->GetString(L"checkBoxDontPreserveTimestampsPermissions.ToolTip"));
 			this->checkBoxDontPreserveTimestampsPermissions->UseVisualStyleBackColor = true;
-			this->checkBoxDontPreserveTimestampsPermissions->CheckedChanged += gcnew System::EventHandler(this, &Preferences::checkBoxDontPreserveTimestampsPermissions_CheckedChanged);
 			// 
 			// checkBoxSaveCommandLineHistory
 			// 
@@ -123,107 +140,161 @@ namespace FLACfrontend {
 			// 
 			this->numericUpDownCommandLineHistoryLimit->Enabled = false;
 			this->numericUpDownCommandLineHistoryLimit->Location = System::Drawing::Point(196, 57);
-			this->numericUpDownCommandLineHistoryLimit->Maximum = System::Decimal(gcnew cli::array< System::Int32 >(4) {1000, 0, 0, 0});
-			this->numericUpDownCommandLineHistoryLimit->Minimum = System::Decimal(gcnew cli::array< System::Int32 >(4) {1, 0, 0, 0});
+			this->numericUpDownCommandLineHistoryLimit->Maximum = System::Decimal(gcnew cli::array< System::Int32 >(4) { 1000, 0, 0, 0 });
+			this->numericUpDownCommandLineHistoryLimit->Minimum = System::Decimal(gcnew cli::array< System::Int32 >(4) { 1, 0, 0, 0 });
 			this->numericUpDownCommandLineHistoryLimit->Name = L"numericUpDownCommandLineHistoryLimit";
 			this->numericUpDownCommandLineHistoryLimit->Size = System::Drawing::Size(44, 20);
 			this->numericUpDownCommandLineHistoryLimit->TabIndex = 3;
-			this->numericUpDownCommandLineHistoryLimit->Value = System::Decimal(gcnew cli::array< System::Int32 >(4) {10, 0, 0, 0});
-			this->numericUpDownCommandLineHistoryLimit->ValueChanged += gcnew System::EventHandler(this, &Preferences::numericUpDownCommandLineHistoryLimit_ValueChanged);
+			this->numericUpDownCommandLineHistoryLimit->Value = System::Decimal(gcnew cli::array< System::Int32 >(4) { 10, 0, 0, 0 });
 			// 
 			// checkBoxIgnoreReadOnly
 			// 
 			this->checkBoxIgnoreReadOnly->AutoSize = true;
 			this->checkBoxIgnoreReadOnly->Enabled = false;
-			this->checkBoxIgnoreReadOnly->Location = System::Drawing::Point(12, 111);
+			this->checkBoxIgnoreReadOnly->Location = System::Drawing::Point(12, 230);
 			this->checkBoxIgnoreReadOnly->Name = L"checkBoxIgnoreReadOnly";
 			this->checkBoxIgnoreReadOnly->Size = System::Drawing::Size(147, 17);
-			this->checkBoxIgnoreReadOnly->TabIndex = 6;
+			this->checkBoxIgnoreReadOnly->TabIndex = 8;
 			this->checkBoxIgnoreReadOnly->Text = L"Ignore \'read-only\' attribute";
 			this->toolTipPreferences->SetToolTip(this->checkBoxIgnoreReadOnly, resources->GetString(L"checkBoxIgnoreReadOnly.ToolTip"));
 			this->checkBoxIgnoreReadOnly->UseVisualStyleBackColor = true;
 			this->checkBoxIgnoreReadOnly->Visible = false;
-			this->checkBoxIgnoreReadOnly->CheckedChanged += gcnew System::EventHandler(this, &Preferences::checkBoxIgnoreReadOnly_CheckedChanged);
 			// 
 			// buttonOkPreferences
 			// 
 			this->buttonOkPreferences->Anchor = System::Windows::Forms::AnchorStyles::Bottom;
-			this->buttonOkPreferences->Location = System::Drawing::Point(89, 136);
+			this->buttonOkPreferences->Location = System::Drawing::Point(105, 256);
 			this->buttonOkPreferences->Name = L"buttonOkPreferences";
 			this->buttonOkPreferences->Size = System::Drawing::Size(75, 23);
-			this->buttonOkPreferences->TabIndex = 7;
+			this->buttonOkPreferences->TabIndex = 9;
 			this->buttonOkPreferences->Text = L"OK";
 			this->buttonOkPreferences->UseVisualStyleBackColor = true;
 			this->buttonOkPreferences->Click += gcnew System::EventHandler(this, &Preferences::buttonOkPreferences_Click);
+			// 
+			// checkBoxDoNotAddDuplicatesToList
+			// 
+			this->checkBoxDoNotAddDuplicatesToList->AutoSize = true;
+			this->checkBoxDoNotAddDuplicatesToList->Location = System::Drawing::Point(12, 81);
+			this->checkBoxDoNotAddDuplicatesToList->Name = L"checkBoxDoNotAddDuplicatesToList";
+			this->checkBoxDoNotAddDuplicatesToList->Size = System::Drawing::Size(185, 17);
+			this->checkBoxDoNotAddDuplicatesToList->TabIndex = 4;
+			this->checkBoxDoNotAddDuplicatesToList->Text = L"Do not add files already in the List";
+			this->toolTipPreferences->SetToolTip(this->checkBoxDoNotAddDuplicatesToList, L"If enabled, a file path already present in the list will not be added again.\r\nFiles with the same name in different folders are not affected.");
+			this->checkBoxDoNotAddDuplicatesToList->UseVisualStyleBackColor = true;
+			// 
+			// checkBoxPreferences_Show_View_Tags_Window
+			// 
+			this->checkBoxPreferences_Show_View_Tags_Window->AutoSize = true;
+			this->checkBoxPreferences_Show_View_Tags_Window->Location = System::Drawing::Point(6, 42);
+			this->checkBoxPreferences_Show_View_Tags_Window->Name = L"checkBoxPreferences_Show_View_Tags_Window";
+			this->checkBoxPreferences_Show_View_Tags_Window->Size = System::Drawing::Size(229, 17);
+			this->checkBoxPreferences_Show_View_Tags_Window->TabIndex = 1;
+			this->checkBoxPreferences_Show_View_Tags_Window->Text = L"Show 'View Tags' window before encoding";
+			this->toolTipPreferences->SetToolTip(this->checkBoxPreferences_Show_View_Tags_Window, L"Show 'View Tags' window before\r\nencoding with Album ReplayGain by Tags");
+			this->checkBoxPreferences_Show_View_Tags_Window->UseVisualStyleBackColor = true;
 			// 
 			// comboBoxProcessPriority
 			// 
 			this->comboBoxProcessPriority->DropDownStyle = System::Windows::Forms::ComboBoxStyle::DropDownList;
 			this->comboBoxProcessPriority->FormattingEnabled = true;
-			this->comboBoxProcessPriority->Items->AddRange(gcnew cli::array< System::Object^  >(5) {L"Idle", L"BelowNormal", L"Normal", 
-				L"AboveNormal", L"High"});
-			this->comboBoxProcessPriority->Location = System::Drawing::Point(99, 84);
+			this->comboBoxProcessPriority->Items->AddRange(gcnew cli::array<System::Object^>(5) { L"Idle", L"BelowNormal", L"Normal", L"AboveNormal", L"High" });
+			this->comboBoxProcessPriority->Location = System::Drawing::Point(99, 107);
 			this->comboBoxProcessPriority->Name = L"comboBoxProcessPriority";
 			this->comboBoxProcessPriority->Size = System::Drawing::Size(142, 21);
-			this->comboBoxProcessPriority->TabIndex = 5;
+			this->comboBoxProcessPriority->TabIndex = 6;
 			// 
 			// labelProcessPriority
 			// 
 			this->labelProcessPriority->AutoSize = true;
-			this->labelProcessPriority->Location = System::Drawing::Point(12, 87);
+			this->labelProcessPriority->Location = System::Drawing::Point(12, 110);
 			this->labelProcessPriority->Name = L"labelProcessPriority";
 			this->labelProcessPriority->Size = System::Drawing::Size(81, 13);
-			this->labelProcessPriority->TabIndex = 4;
+			this->labelProcessPriority->TabIndex = 5;
 			this->labelProcessPriority->Text = L"Process priority:";
+			// 
+			// groupBoxPreferences_Tags
+			// 
+			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Show_View_Tags_Button);
+			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Show_View_Tags_Window);
+			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Parallel_Tags_Reading);
+			this->groupBoxPreferences_Tags->Location = System::Drawing::Point(12, 134);
+			this->groupBoxPreferences_Tags->Name = L"groupBoxPreferences_Tags";
+			this->groupBoxPreferences_Tags->Size = System::Drawing::Size(260, 90);
+			this->groupBoxPreferences_Tags->TabIndex = 7;
+			this->groupBoxPreferences_Tags->TabStop = false;
+			this->groupBoxPreferences_Tags->Text = L"Tags";
+			// 
+			// checkBoxPreferences_Show_View_Tags_Button
+			// 
+			this->checkBoxPreferences_Show_View_Tags_Button->AutoSize = true;
+			this->checkBoxPreferences_Show_View_Tags_Button->Location = System::Drawing::Point(6, 19);
+			this->checkBoxPreferences_Show_View_Tags_Button->Name = L"checkBoxPreferences_Show_View_Tags_Button";
+			this->checkBoxPreferences_Show_View_Tags_Button->Size = System::Drawing::Size(143, 17);
+			this->checkBoxPreferences_Show_View_Tags_Button->TabIndex = 0;
+			this->checkBoxPreferences_Show_View_Tags_Button->Text = L"Show 'View Tags' button";
+			this->checkBoxPreferences_Show_View_Tags_Button->UseVisualStyleBackColor = true;
+			this->checkBoxPreferences_Show_View_Tags_Button->CheckedChanged += gcnew System::EventHandler(this, &Preferences::checkBoxPreferences_Show_View_Tags_Button_CheckedChanged);
+			// 
+			// checkBoxPreferences_Parallel_Tags_Reading
+			// 
+			this->checkBoxPreferences_Parallel_Tags_Reading->AutoSize = true;
+			this->checkBoxPreferences_Parallel_Tags_Reading->Location = System::Drawing::Point(6, 65);
+			this->checkBoxPreferences_Parallel_Tags_Reading->Name = L"checkBoxPreferences_Parallel_Tags_Reading";
+			this->checkBoxPreferences_Parallel_Tags_Reading->Size = System::Drawing::Size(125, 17);
+			this->checkBoxPreferences_Parallel_Tags_Reading->TabIndex = 2;
+			this->checkBoxPreferences_Parallel_Tags_Reading->Text = L"Parallel Tags reading";
+			this->checkBoxPreferences_Parallel_Tags_Reading->UseVisualStyleBackColor = true;
 			// 
 			// Preferences
 			// 
 			this->AutoScaleDimensions = System::Drawing::SizeF(6, 13);
 			this->AutoScaleMode = System::Windows::Forms::AutoScaleMode::Font;
-			this->ClientSize = System::Drawing::Size(253, 169);
-			this->Controls->Add(this->labelProcessPriority);
-			this->Controls->Add(this->comboBoxProcessPriority);
+			this->ClientSize = System::Drawing::Size(284, 289);
 			this->Controls->Add(this->checkBoxCheckForUpdatesOnStartup);
 			this->Controls->Add(this->checkBoxDontPreserveTimestampsPermissions);
 			this->Controls->Add(this->checkBoxSaveCommandLineHistory);
 			this->Controls->Add(this->numericUpDownCommandLineHistoryLimit);
+			this->Controls->Add(this->checkBoxDoNotAddDuplicatesToList);
+			this->Controls->Add(this->labelProcessPriority);
+			this->Controls->Add(this->comboBoxProcessPriority);
+			this->Controls->Add(this->groupBoxPreferences_Tags);
 			this->Controls->Add(this->checkBoxIgnoreReadOnly);
 			this->Controls->Add(this->buttonOkPreferences);
 			this->FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedSingle;
-			this->Icon = (cli::safe_cast<System::Drawing::Icon^  >(resources->GetObject(L"$this.Icon")));
+			this->Icon = (cli::safe_cast<System::Drawing::Icon^>(resources->GetObject(L"$this.Icon")));
 			this->MaximizeBox = false;
 			this->Name = L"Preferences";
 			this->StartPosition = System::Windows::Forms::FormStartPosition::CenterParent;
 			this->Text = L"Preferences";
-			(cli::safe_cast<System::ComponentModel::ISupportInitialize^  >(this->numericUpDownCommandLineHistoryLimit))->EndInit();
+			(cli::safe_cast<System::ComponentModel::ISupportInitialize^>(this->numericUpDownCommandLineHistoryLimit))->EndInit();
+			this->groupBoxPreferences_Tags->ResumeLayout(false);
+			this->groupBoxPreferences_Tags->PerformLayout();
 			this->ResumeLayout(false);
 			this->PerformLayout();
 
 		}
 #pragma endregion
 
-	private: System::Void checkBoxCheckForUpdatesOnStartup_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
-	}
-	private: System::Void checkBoxDontPreserveTimestampsPermissions_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
-	}
+		// =====================================================================
+		//  EVENT HANDLERS
+		// =====================================================================
+
 	private: System::Void checkBoxSaveCommandLineHistory_CheckedChanged(System::Object^ sender, System::EventArgs^ e)
 	{
-		if (checkBoxSaveCommandLineHistory->Checked)
-		{
-			numericUpDownCommandLineHistoryLimit->Enabled = true;
-		}
-		else
-		{
-			numericUpDownCommandLineHistoryLimit->Enabled = false;
-		}
+		// Enable the limit editor only when history saving is active.
+		numericUpDownCommandLineHistoryLimit->Enabled = checkBoxSaveCommandLineHistory->Checked;
 	}
-	private: System::Void numericUpDownCommandLineHistoryLimit_ValueChanged(System::Object^ sender, System::EventArgs^ e) {
-	}
-	private: System::Void checkBoxIgnoreReadOnly_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
-	}
-	private: System::Void buttonOkPreferences_Click(System::Object^ sender, System::EventArgs^ e) {
+
+	private: System::Void buttonOkPreferences_Click(System::Object^ sender, System::EventArgs^ e)
+	{
 		this->DialogResult = ::DialogResult::OK;
 		this->Close();
+	}
+
+	private: System::Void checkBoxPreferences_Show_View_Tags_Button_CheckedChanged(System::Object^ sender, System::EventArgs^ e)
+	{
+		// Notify Form1 so it can show/hide the "View tags" button.
+		ShowViewTagsButtonChanged(this, EventArgs::Empty);
 	}
 	};
 }

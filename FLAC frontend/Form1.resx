@@ -123,6 +123,16 @@
   <metadata name="dlgAddFile.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
     <value>17, 17</value>
   </metadata>
+  <data name="radioButtonReplayGainAlbum_By_Tags.ToolTip" xml:space="preserve">
+    <value>Group files into albums by their tags.
+
+Works best when your tags are well organised (album, artist, date, disc number / total discs, etc.).
+Disc information is also taken into account, so multi-disc releases are recognised.
+Sibling folders (e.g. \"Disc 1\" and \"Disc 2\" next to each other) can also be
+combined into one multi-disc album when their tags match.
+
+If tags are missing or inconsistent, files fall back to folder grouping.</value>
+  </data>
   <metadata name="dlgOutputDirectory.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
     <value>127, 17</value>
   </metadata>
@@ -135,7 +145,8 @@ decoding files to a different directory.  Make
 sure if your STRING is a path name that it ends
 with a '/' slash.
 Note!
-Do not use spaces here.</value>
+Do not use spaces here.
+This option is ignored when a custom output directory is selected.</value>
   </data>
   <data name="checkBoxAddPrefix.ToolTip" xml:space="preserve">
     <value>--output-prefix=STRING
@@ -146,7 +157,8 @@ decoding files to a different directory.  Make
 sure if your STRING is a path name that it ends
 with a '/' slash.
 Note!
-Do not use spaces here.</value>
+Do not use spaces here.
+This option is ignored when a custom output directory is selected.</value>
   </data>
   <data name="checkBoxOptionR.ToolTip" xml:space="preserve">
     <value>-r [#,]#, --rice-partition-order=[#,]#

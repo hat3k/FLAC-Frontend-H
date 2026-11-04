@@ -1,12 +1,31 @@
-#pragma once
+﻿#pragma once
 
+// 1. Core Win32 first: shell headers depend on its types (HRESULT, GUID, IUnknown, etc.)
 #include <windows.h>
+
+// 2. Undefine BCL-colliding macros before pulling in managed headers
 #undef GetTempPath
 
+// 3. Shell API
+//    shlobj.h already includes ShObjIdl.h and ShTypes.h internally,
+//    but include them explicitly here so IntelliSense sees them
+//    up-front and does not append them at the end of the file.
+#include <ShObjIdl.h>
+#include <ShTypes.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+
+// 4. Link libraries needed by the native calls in ExtractPathsFromShellIdList:
+#pragma comment(lib, "shell32.lib") // shell32 -> SHGetDesktopFolder, SHGetPathFromIDListW
+#pragma comment(lib, "shlwapi.lib") // shlwapi -> StrRetToBufW
+#pragma comment(lib, "ole32.lib")   // ole32   -> CoTaskMemFree, COM infrastructure
+
+// 5. Managed project headers
 #include "Advanced_options.h"
-#include "Preferences.h"
 #include "CommandLineHelp.h"
-#include <shellapi.h>
+#include "Preferences.h"
+#include "TagReader.h"
+#include "TagViewer.h"
 
 namespace FLACfrontend {
 
@@ -43,24 +62,14 @@ namespace FLACfrontend {
 			this->CommandLineHelpDialog = gcnew CommandLineHelp();
 			this->programVersion = "2.2 build 20260913";
 			this->ignoredVersion = nullptr;
+			this->loadedFilePaths = gcnew Dictionary<String^, int>(StringComparer::OrdinalIgnoreCase);
+			this->lastOutputDirectory = nullptr;
 
-			comboBoxCommandLine->Validated += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_Validated);
-			comboBoxCommandLine->Leave += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_Leave);
-			comboBoxCommandLine->KeyDown += gcnew KeyEventHandler(this, &Form1::comboBoxCommandLine_KeyDown);
-			comboBoxCommandLine->TextChanged += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_TextChanged);
 			PreferencesDialog->numericUpDownCommandLineHistoryLimit->ValueChanged += gcnew System::EventHandler(this, &Form1::numericUpDownCommandLineHistoryLimit_ValueChanged);
 			PreferencesDialog->checkBoxSaveCommandLineHistory->CheckedChanged += gcnew System::EventHandler(this, &Form1::checkBoxSaveCommandLineHistory_CheckedChanged);
-
-			this->FormClosing += gcnew System::Windows::Forms::FormClosingEventHandler(this, &Form1::Form1_FormClosing);
-			//
-			//TODO: Add the constructor code here
-			//
+			PreferencesDialog->ShowViewTagsButtonChanged += gcnew System::EventHandler(this, &Form1::Preferences_ShowViewTagsButtonChanged);
 		}
 
-	private:
-		void Form1_FormClosing(System::Object^ sender, System::Windows::Forms::FormClosingEventArgs^ e) {
-			SaveSettings("settings.txt"); // Save settings on close
-		}
 		/// <summary>
 		/// Clean up any resources being used.
 		/// </summary>
@@ -84,7 +93,6 @@ namespace FLACfrontend {
 	private: System::Windows::Forms::TextBox^ textLevel;
 	private: System::Windows::Forms::Label^ lblLevel;
 
-
 	private: System::Windows::Forms::TrackBar^ tbLevel;
 	private: System::Windows::Forms::CheckBox^ chkReplayGainAlbum;
 
@@ -93,21 +101,15 @@ namespace FLACfrontend {
 	private: System::Windows::Forms::FolderBrowserDialog^ dlgOutputDirectory;
 	private: System::Windows::Forms::GroupBox^ gbOutputDir;
 
-
-
 	private: System::Windows::Forms::Button^ btnSelectDirectory;
 	private: System::Windows::Forms::TextBox^ txtOutputDirectory;
 	private: System::Windows::Forms::Button^ btnOutputDirSameAsInput;
-
-
 
 	private: System::Windows::Forms::Button^ btnEncode;
 	private: System::Windows::Forms::Button^ btnDecode;
 	private: System::Windows::Forms::Button^ btnTest;
 	private: System::Windows::Forms::Button^ btnFingerprint;
 	private: System::Windows::Forms::Button^ btnExit;
-
-
 
 	private: System::Windows::Forms::GroupBox^ gbGeneral;
 
@@ -117,8 +119,6 @@ namespace FLACfrontend {
 	private: System::Windows::Forms::CheckBox^ chkKeepForeign;
 	private: System::Windows::Forms::GroupBox^ gbDecoding;
 	private: System::Windows::Forms::CheckBox^ chkDecodeThroughErrors;
-
-
 
 	private: System::Windows::Forms::Button^ btnHelp;
 
@@ -130,7 +130,6 @@ namespace FLACfrontend {
 	private: CommandLineHelp^ CommandLineHelpDialog;
 	private: System::Windows::Forms::ToolTip^ ttHelp;
 	private: System::Windows::Forms::Button^ btnAbout;
-
 
 	private: System::Windows::Forms::GroupBox^ groupBoxAdditionalOptions;
 	private: System::Windows::Forms::TextBox^ textBoxR;
@@ -149,7 +148,6 @@ namespace FLACfrontend {
 	public: System::Windows::Forms::TextBox^ txtCuesheet;
 	private: System::Windows::Forms::Button^ btnCueSheet;
 	private: System::Windows::Forms::GroupBox^ grpbExtraOptions;
-//	public: System::Windows::Forms::TextBox^ txtCommandLine;
 	public: System::Windows::Forms::ComboBox^ comboBoxCommandLine;
 	private: System::Windows::Forms::Button^ btnCommandHelp;
 	private: System::Windows::Forms::CheckBox^ checkCuesheet;
@@ -160,10 +158,16 @@ namespace FLACfrontend {
 	private: System::Windows::Forms::CheckBox^ checkBoxExactRice;
 	private: System::Windows::Forms::CheckBox^ checkBoxRiceParameterSearch;
 
-
 	private: System::ComponentModel::IContainer^ components;
 	private: String^ programVersion;
+	private: System::Windows::Forms::RadioButton^ radioButtonReplayGainAlbum_By_List;
+	private: System::Windows::Forms::RadioButton^ radioButtonReplayGainAlbum_By_Folder;
+	private: System::Windows::Forms::RadioButton^ radioButtonReplayGainAlbum_By_Tags;
 	private: String^ ignoredVersion;
+	private: System::Windows::Forms::Button^ btnViewTags;
+	private: String^ lastOutputDirectory;
+
+	private: System::Collections::Generic::Dictionary<String^, int>^ loadedFilePaths;
 
 	protected:
 
@@ -188,6 +192,9 @@ namespace FLACfrontend {
 			this->btnClear = (gcnew System::Windows::Forms::Button());
 			this->dlgAddFile = (gcnew System::Windows::Forms::OpenFileDialog());
 			this->gbEncoding = (gcnew System::Windows::Forms::GroupBox());
+			this->radioButtonReplayGainAlbum_By_Tags = (gcnew System::Windows::Forms::RadioButton());
+			this->radioButtonReplayGainAlbum_By_Folder = (gcnew System::Windows::Forms::RadioButton());
+			this->radioButtonReplayGainAlbum_By_List = (gcnew System::Windows::Forms::RadioButton());
 			this->chkReplayGainAlbum = (gcnew System::Windows::Forms::CheckBox());
 			this->chkReplayGain = (gcnew System::Windows::Forms::CheckBox());
 			this->chkVerify = (gcnew System::Windows::Forms::CheckBox());
@@ -196,9 +203,9 @@ namespace FLACfrontend {
 			this->tbLevel = (gcnew System::Windows::Forms::TrackBar());
 			this->dlgOutputDirectory = (gcnew System::Windows::Forms::FolderBrowserDialog());
 			this->gbOutputDir = (gcnew System::Windows::Forms::GroupBox());
-			this->btnOutputDirSameAsInput = (gcnew System::Windows::Forms::Button());
-			this->btnSelectDirectory = (gcnew System::Windows::Forms::Button());
 			this->txtOutputDirectory = (gcnew System::Windows::Forms::TextBox());
+			this->btnSelectDirectory = (gcnew System::Windows::Forms::Button());
+			this->btnOutputDirSameAsInput = (gcnew System::Windows::Forms::Button());
 			this->checkBoxOverwrite = (gcnew System::Windows::Forms::CheckBox());
 			this->btnEncode = (gcnew System::Windows::Forms::Button());
 			this->btnDecode = (gcnew System::Windows::Forms::Button());
@@ -232,15 +239,16 @@ namespace FLACfrontend {
 			this->buttonClearCommandLine = (gcnew System::Windows::Forms::Button());
 			this->groupBoxAdditionalOptions = (gcnew System::Windows::Forms::GroupBox());
 			this->grpbCuesheet = (gcnew System::Windows::Forms::GroupBox());
-			this->buttonClearCuesheet = (gcnew System::Windows::Forms::Button());
 			this->checkCuesheet = (gcnew System::Windows::Forms::CheckBox());
 			this->txtCuesheet = (gcnew System::Windows::Forms::TextBox());
+			this->buttonClearCuesheet = (gcnew System::Windows::Forms::Button());
 			this->btnCueSheet = (gcnew System::Windows::Forms::Button());
 			this->grpbExtraOptions = (gcnew System::Windows::Forms::GroupBox());
 			this->checkCommandLine = (gcnew System::Windows::Forms::CheckBox());
 			this->comboBoxCommandLine = (gcnew System::Windows::Forms::ComboBox());
 			this->btnCommandHelp = (gcnew System::Windows::Forms::Button());
 			this->openCueSheet = (gcnew System::Windows::Forms::OpenFileDialog());
+			this->btnViewTags = (gcnew System::Windows::Forms::Button());
 			this->gbEncoding->SuspendLayout();
 			(cli::safe_cast<System::ComponentModel::ISupportInitialize^>(this->tbLevel))->BeginInit();
 			this->gbOutputDir->SuspendLayout();
@@ -254,12 +262,15 @@ namespace FLACfrontend {
 			// 
 			// lstFiles
 			// 
+			this->lstFiles->AllowDrop = true;
 			this->lstFiles->FormattingEnabled = true;
 			this->lstFiles->HorizontalScrollbar = true;
 			this->lstFiles->Location = System::Drawing::Point(12, 12);
 			this->lstFiles->Name = L"lstFiles";
 			this->lstFiles->Size = System::Drawing::Size(393, 134);
 			this->lstFiles->TabIndex = 0;
+			this->lstFiles->DragDrop += gcnew System::Windows::Forms::DragEventHandler(this, &Form1::lstFiles_DragDrop);
+			this->lstFiles->DragEnter += gcnew System::Windows::Forms::DragEventHandler(this, &Form1::lstFiles_DragEnter);
 			// 
 			// btnAdd
 			// 
@@ -274,7 +285,7 @@ namespace FLACfrontend {
 			// 
 			// btnRemove
 			// 
-			this->btnRemove->Location = System::Drawing::Point(412, 42);
+			this->btnRemove->Location = System::Drawing::Point(412, 41);
 			this->btnRemove->Name = L"btnRemove";
 			this->btnRemove->Size = System::Drawing::Size(75, 23);
 			this->btnRemove->TabIndex = 2;
@@ -288,7 +299,7 @@ namespace FLACfrontend {
 			this->btnClear->Location = System::Drawing::Point(412, 124);
 			this->btnClear->Name = L"btnClear";
 			this->btnClear->Size = System::Drawing::Size(75, 23);
-			this->btnClear->TabIndex = 3;
+			this->btnClear->TabIndex = 4;
 			this->btnClear->Text = L"&Clear filelist";
 			this->ttHelp->SetToolTip(this->btnClear, L"Clear the list of files to be encoded/decoded/checked etc.");
 			this->btnClear->UseVisualStyleBackColor = true;
@@ -299,10 +310,14 @@ namespace FLACfrontend {
 			this->dlgAddFile->Filter = L"Supported Files|*.wav;*.flac;*.ogg;*.oga;*.aiff;*.w64;*.raw|FLAC files|*.flac|Unc"
 				L"ompressed files|*.wav;*.w64;*.aiff;*.raw|OGG Files|*.ogg;*.oga";
 			this->dlgAddFile->Multiselect = true;
+			this->dlgAddFile->RestoreDirectory = true;
 			this->dlgAddFile->FileOk += gcnew System::ComponentModel::CancelEventHandler(this, &Form1::dlgAddFile_FileOk);
 			// 
 			// gbEncoding
 			// 
+			this->gbEncoding->Controls->Add(this->radioButtonReplayGainAlbum_By_Tags);
+			this->gbEncoding->Controls->Add(this->radioButtonReplayGainAlbum_By_Folder);
+			this->gbEncoding->Controls->Add(this->radioButtonReplayGainAlbum_By_List);
 			this->gbEncoding->Controls->Add(this->chkReplayGainAlbum);
 			this->gbEncoding->Controls->Add(this->chkReplayGain);
 			this->gbEncoding->Controls->Add(this->chkVerify);
@@ -312,26 +327,69 @@ namespace FLACfrontend {
 			this->gbEncoding->Location = System::Drawing::Point(12, 152);
 			this->gbEncoding->Name = L"gbEncoding";
 			this->gbEncoding->Size = System::Drawing::Size(200, 134);
-			this->gbEncoding->TabIndex = 4;
+			this->gbEncoding->TabIndex = 5;
 			this->gbEncoding->TabStop = false;
 			this->gbEncoding->Text = L"Encoding options";
+			// 
+			// radioButtonReplayGainAlbum_By_Tags
+			// 
+			this->radioButtonReplayGainAlbum_By_Tags->AutoSize = true;
+			this->radioButtonReplayGainAlbum_By_Tags->Enabled = false;
+			this->radioButtonReplayGainAlbum_By_Tags->Location = System::Drawing::Point(137, 110);
+			this->radioButtonReplayGainAlbum_By_Tags->Name = L"radioButtonReplayGainAlbum_By_Tags";
+			this->radioButtonReplayGainAlbum_By_Tags->Size = System::Drawing::Size(49, 17);
+			this->radioButtonReplayGainAlbum_By_Tags->TabIndex = 8;
+			this->radioButtonReplayGainAlbum_By_Tags->Text = L"Tags";
+			this->ttHelp->SetToolTip(this->radioButtonReplayGainAlbum_By_Tags, resources->GetString(L"radioButtonReplayGainAlbum_By_Tags.ToolTip"));
+			this->radioButtonReplayGainAlbum_By_Tags->UseVisualStyleBackColor = true;
+			// 
+			// radioButtonReplayGainAlbum_By_Folder
+			// 
+			this->radioButtonReplayGainAlbum_By_Folder->AutoSize = true;
+			this->radioButtonReplayGainAlbum_By_Folder->Enabled = false;
+			this->radioButtonReplayGainAlbum_By_Folder->Location = System::Drawing::Point(77, 110);
+			this->radioButtonReplayGainAlbum_By_Folder->Name = L"radioButtonReplayGainAlbum_By_Folder";
+			this->radioButtonReplayGainAlbum_By_Folder->Size = System::Drawing::Size(54, 17);
+			this->radioButtonReplayGainAlbum_By_Folder->TabIndex = 7;
+			this->radioButtonReplayGainAlbum_By_Folder->Text = L"Folder";
+			this->ttHelp->SetToolTip(this->radioButtonReplayGainAlbum_By_Folder, L"Group files into albums by their parent folder.\r\n\r\nEach folder becomes one album."
+				L" Simple and fast, no tags are read.\r\nUse this when your library is already organ"
+				L"ised one album per folder.");
+			this->radioButtonReplayGainAlbum_By_Folder->UseVisualStyleBackColor = true;
+			// 
+			// radioButtonReplayGainAlbum_By_List
+			// 
+			this->radioButtonReplayGainAlbum_By_List->AutoSize = true;
+			this->radioButtonReplayGainAlbum_By_List->Checked = true;
+			this->radioButtonReplayGainAlbum_By_List->Enabled = false;
+			this->radioButtonReplayGainAlbum_By_List->Location = System::Drawing::Point(30, 110);
+			this->radioButtonReplayGainAlbum_By_List->Name = L"radioButtonReplayGainAlbum_By_List";
+			this->radioButtonReplayGainAlbum_By_List->Size = System::Drawing::Size(41, 17);
+			this->radioButtonReplayGainAlbum_By_List->TabIndex = 6;
+			this->radioButtonReplayGainAlbum_By_List->TabStop = true;
+			this->radioButtonReplayGainAlbum_By_List->Text = L"List";
+			this->ttHelp->SetToolTip(this->radioButtonReplayGainAlbum_By_List, L"Treat the entire file list as one album.\r\n\r\nAll selected files are passed to flac"
+				L".exe / metaflac.exe in one call\r\nto compute a single Album Gain value for the wh"
+				L"ole list.");
+			this->radioButtonReplayGainAlbum_By_List->UseVisualStyleBackColor = true;
 			// 
 			// chkReplayGainAlbum
 			// 
 			this->chkReplayGainAlbum->AutoSize = true;
 			this->chkReplayGainAlbum->Enabled = false;
-			this->chkReplayGainAlbum->Location = System::Drawing::Point(30, 108);
+			this->chkReplayGainAlbum->Location = System::Drawing::Point(30, 88);
 			this->chkReplayGainAlbum->Name = L"chkReplayGainAlbum";
-			this->chkReplayGainAlbum->Size = System::Drawing::Size(164, 17);
+			this->chkReplayGainAlbum->Size = System::Drawing::Size(130, 17);
 			this->chkReplayGainAlbum->TabIndex = 5;
-			this->chkReplayGainAlbum->Text = L"Treat input files as one album";
-			this->ttHelp->SetToolTip(this->chkReplayGainAlbum, L"If set, all input files will be treated as one album");
+			this->chkReplayGainAlbum->Text = L"Album ReplayGain by:";
+			this->ttHelp->SetToolTip(this->chkReplayGainAlbum, L"Calculate Album ReplayGain");
 			this->chkReplayGainAlbum->UseVisualStyleBackColor = true;
+			this->chkReplayGainAlbum->CheckStateChanged += gcnew System::EventHandler(this, &Form1::chkReplayGainAlbum_CheckStateChanged);
 			// 
 			// chkReplayGain
 			// 
 			this->chkReplayGain->AutoSize = true;
-			this->chkReplayGain->Location = System::Drawing::Point(13, 85);
+			this->chkReplayGain->Location = System::Drawing::Point(13, 65);
 			this->chkReplayGain->Name = L"chkReplayGain";
 			this->chkReplayGain->Size = System::Drawing::Size(128, 17);
 			this->chkReplayGain->TabIndex = 4;
@@ -345,7 +403,7 @@ namespace FLACfrontend {
 			this->chkVerify->AutoSize = true;
 			this->chkVerify->Checked = true;
 			this->chkVerify->CheckState = System::Windows::Forms::CheckState::Checked;
-			this->chkVerify->Location = System::Drawing::Point(13, 61);
+			this->chkVerify->Location = System::Drawing::Point(13, 42);
 			this->chkVerify->Name = L"chkVerify";
 			this->chkVerify->Size = System::Drawing::Size(123, 17);
 			this->chkVerify->TabIndex = 3;
@@ -356,7 +414,7 @@ namespace FLACfrontend {
 			// textLevel
 			// 
 			this->textLevel->Cursor = System::Windows::Forms::Cursors::Arrow;
-			this->textLevel->Location = System::Drawing::Point(48, 27);
+			this->textLevel->Location = System::Drawing::Point(48, 17);
 			this->textLevel->Name = L"textLevel";
 			this->textLevel->ReadOnly = true;
 			this->textLevel->Size = System::Drawing::Size(21, 20);
@@ -369,7 +427,7 @@ namespace FLACfrontend {
 			// lblLevel
 			// 
 			this->lblLevel->AutoSize = true;
-			this->lblLevel->Location = System::Drawing::Point(10, 30);
+			this->lblLevel->Location = System::Drawing::Point(10, 20);
 			this->lblLevel->Name = L"lblLevel";
 			this->lblLevel->Size = System::Drawing::Size(36, 13);
 			this->lblLevel->TabIndex = 1;
@@ -378,7 +436,7 @@ namespace FLACfrontend {
 			// tbLevel
 			// 
 			this->tbLevel->LargeChange = 1;
-			this->tbLevel->Location = System::Drawing::Point(75, 23);
+			this->tbLevel->Location = System::Drawing::Point(75, 13);
 			this->tbLevel->Maximum = 8;
 			this->tbLevel->Name = L"tbLevel";
 			this->tbLevel->Size = System::Drawing::Size(119, 45);
@@ -390,27 +448,25 @@ namespace FLACfrontend {
 			// 
 			// gbOutputDir
 			// 
-			this->gbOutputDir->Controls->Add(this->btnOutputDirSameAsInput);
-			this->gbOutputDir->Controls->Add(this->btnSelectDirectory);
 			this->gbOutputDir->Controls->Add(this->txtOutputDirectory);
+			this->gbOutputDir->Controls->Add(this->btnSelectDirectory);
+			this->gbOutputDir->Controls->Add(this->btnOutputDirSameAsInput);
 			this->gbOutputDir->Controls->Add(this->checkBoxOverwrite);
 			this->gbOutputDir->Location = System::Drawing::Point(12, 556);
 			this->gbOutputDir->Name = L"gbOutputDir";
 			this->gbOutputDir->Size = System::Drawing::Size(469, 71);
-			this->gbOutputDir->TabIndex = 10;
+			this->gbOutputDir->TabIndex = 11;
 			this->gbOutputDir->TabStop = false;
 			this->gbOutputDir->Text = L"Output directory (only for encoding and decoding)";
 			// 
-			// btnOutputDirSameAsInput
+			// txtOutputDirectory
 			// 
-			this->btnOutputDirSameAsInput->Location = System::Drawing::Point(375, 21);
-			this->btnOutputDirSameAsInput->Name = L"btnOutputDirSameAsInput";
-			this->btnOutputDirSameAsInput->Size = System::Drawing::Size(85, 22);
-			this->btnOutputDirSameAsInput->TabIndex = 2;
-			this->btnOutputDirSameAsInput->Text = L"Same as input";
-			this->ttHelp->SetToolTip(this->btnOutputDirSameAsInput, L"Set output directory the same as input directory");
-			this->btnOutputDirSameAsInput->UseVisualStyleBackColor = true;
-			this->btnOutputDirSameAsInput->Click += gcnew System::EventHandler(this, &Form1::btnOutputDirSameAsInput_Click);
+			this->txtOutputDirectory->Enabled = false;
+			this->txtOutputDirectory->Location = System::Drawing::Point(13, 22);
+			this->txtOutputDirectory->Name = L"txtOutputDirectory";
+			this->txtOutputDirectory->Size = System::Drawing::Size(327, 20);
+			this->txtOutputDirectory->TabIndex = 0;
+			this->txtOutputDirectory->Text = L"<< Same as input directory >>";
 			// 
 			// btnSelectDirectory
 			// 
@@ -423,14 +479,16 @@ namespace FLACfrontend {
 			this->btnSelectDirectory->UseVisualStyleBackColor = true;
 			this->btnSelectDirectory->Click += gcnew System::EventHandler(this, &Form1::btnSelectDirectory_Click);
 			// 
-			// txtOutputDirectory
+			// btnOutputDirSameAsInput
 			// 
-			this->txtOutputDirectory->Enabled = false;
-			this->txtOutputDirectory->Location = System::Drawing::Point(13, 22);
-			this->txtOutputDirectory->Name = L"txtOutputDirectory";
-			this->txtOutputDirectory->Size = System::Drawing::Size(327, 20);
-			this->txtOutputDirectory->TabIndex = 0;
-			this->txtOutputDirectory->Text = L"<< Same as input directory >>";
+			this->btnOutputDirSameAsInput->Location = System::Drawing::Point(375, 21);
+			this->btnOutputDirSameAsInput->Name = L"btnOutputDirSameAsInput";
+			this->btnOutputDirSameAsInput->Size = System::Drawing::Size(85, 22);
+			this->btnOutputDirSameAsInput->TabIndex = 2;
+			this->btnOutputDirSameAsInput->Text = L"Same as input";
+			this->ttHelp->SetToolTip(this->btnOutputDirSameAsInput, L"Set output directory the same as input directory");
+			this->btnOutputDirSameAsInput->UseVisualStyleBackColor = true;
+			this->btnOutputDirSameAsInput->Click += gcnew System::EventHandler(this, &Form1::btnOutputDirSameAsInput_Click);
 			// 
 			// checkBoxOverwrite
 			// 
@@ -449,7 +507,7 @@ namespace FLACfrontend {
 			this->btnEncode->Location = System::Drawing::Point(12, 633);
 			this->btnEncode->Name = L"btnEncode";
 			this->btnEncode->Size = System::Drawing::Size(75, 23);
-			this->btnEncode->TabIndex = 15;
+			this->btnEncode->TabIndex = 16;
 			this->btnEncode->Text = L"&Encode";
 			this->ttHelp->SetToolTip(this->btnEncode, L"Encode WAV files or re-encode FLAC files to FLAC");
 			this->btnEncode->UseVisualStyleBackColor = true;
@@ -460,7 +518,7 @@ namespace FLACfrontend {
 			this->btnDecode->Location = System::Drawing::Point(107, 633);
 			this->btnDecode->Name = L"btnDecode";
 			this->btnDecode->Size = System::Drawing::Size(75, 23);
-			this->btnDecode->TabIndex = 16;
+			this->btnDecode->TabIndex = 17;
 			this->btnDecode->Text = L"&Decode";
 			this->ttHelp->SetToolTip(this->btnDecode, L"Decode FLAC-files to WAV-files");
 			this->btnDecode->UseVisualStyleBackColor = true;
@@ -471,7 +529,7 @@ namespace FLACfrontend {
 			this->btnTest->Location = System::Drawing::Point(201, 633);
 			this->btnTest->Name = L"btnTest";
 			this->btnTest->Size = System::Drawing::Size(90, 23);
-			this->btnTest->TabIndex = 17;
+			this->btnTest->TabIndex = 18;
 			this->btnTest->Text = L"&Test for errors";
 			this->ttHelp->SetToolTip(this->btnTest, L"Test whether FLAC-file is not corrupt");
 			this->btnTest->UseVisualStyleBackColor = true;
@@ -482,7 +540,7 @@ namespace FLACfrontend {
 			this->btnFingerprint->Location = System::Drawing::Point(311, 633);
 			this->btnFingerprint->Name = L"btnFingerprint";
 			this->btnFingerprint->Size = System::Drawing::Size(75, 23);
-			this->btnFingerprint->TabIndex = 18;
+			this->btnFingerprint->TabIndex = 19;
 			this->btnFingerprint->Text = L"&Fingerprint";
 			this->ttHelp->SetToolTip(this->btnFingerprint, L"Show MD5 sums of FLAC-files");
 			this->btnFingerprint->UseVisualStyleBackColor = true;
@@ -493,9 +551,9 @@ namespace FLACfrontend {
 			this->btnExit->Location = System::Drawing::Point(406, 633);
 			this->btnExit->Name = L"btnExit";
 			this->btnExit->Size = System::Drawing::Size(75, 23);
-			this->btnExit->TabIndex = 19;
+			this->btnExit->TabIndex = 20;
 			this->btnExit->Text = L"E&xit";
-			this->ttHelp->SetToolTip(this->btnExit, L"Exit FLAC frontend-H");
+			this->ttHelp->SetToolTip(this->btnExit, L"Exit FLAC Frontend-H");
 			this->btnExit->UseVisualStyleBackColor = true;
 			this->btnExit->Click += gcnew System::EventHandler(this, &Form1::btnExit_Click);
 			// 
@@ -507,14 +565,14 @@ namespace FLACfrontend {
 			this->gbGeneral->Location = System::Drawing::Point(220, 152);
 			this->gbGeneral->Name = L"gbGeneral";
 			this->gbGeneral->Size = System::Drawing::Size(185, 88);
-			this->gbGeneral->TabIndex = 5;
+			this->gbGeneral->TabIndex = 6;
 			this->gbGeneral->TabStop = false;
 			this->gbGeneral->Text = L"General options";
 			// 
 			// chkKeepForeign
 			// 
 			this->chkKeepForeign->AutoSize = true;
-			this->chkKeepForeign->Location = System::Drawing::Point(13, 66);
+			this->chkKeepForeign->Location = System::Drawing::Point(13, 65);
 			this->chkKeepForeign->Name = L"chkKeepForeign";
 			this->chkKeepForeign->Size = System::Drawing::Size(133, 17);
 			this->chkKeepForeign->TabIndex = 2;
@@ -526,7 +584,7 @@ namespace FLACfrontend {
 			// chkOggFlac
 			// 
 			this->chkOggFlac->AutoSize = true;
-			this->chkOggFlac->Location = System::Drawing::Point(13, 43);
+			this->chkOggFlac->Location = System::Drawing::Point(13, 42);
 			this->chkOggFlac->Name = L"chkOggFlac";
 			this->chkOggFlac->Size = System::Drawing::Size(153, 17);
 			this->chkOggFlac->TabIndex = 1;
@@ -538,7 +596,7 @@ namespace FLACfrontend {
 			// chkDeleteInput
 			// 
 			this->chkDeleteInput->AutoSize = true;
-			this->chkDeleteInput->Location = System::Drawing::Point(13, 20);
+			this->chkDeleteInput->Location = System::Drawing::Point(13, 19);
 			this->chkDeleteInput->Name = L"chkDeleteInput";
 			this->chkDeleteInput->Size = System::Drawing::Size(104, 17);
 			this->chkDeleteInput->TabIndex = 0;
@@ -549,10 +607,10 @@ namespace FLACfrontend {
 			// gbDecoding
 			// 
 			this->gbDecoding->Controls->Add(this->chkDecodeThroughErrors);
-			this->gbDecoding->Location = System::Drawing::Point(220, 243);
+			this->gbDecoding->Location = System::Drawing::Point(220, 244);
 			this->gbDecoding->Name = L"gbDecoding";
-			this->gbDecoding->Size = System::Drawing::Size(185, 43);
-			this->gbDecoding->TabIndex = 6;
+			this->gbDecoding->Size = System::Drawing::Size(185, 42);
+			this->gbDecoding->TabIndex = 7;
 			this->gbDecoding->TabStop = false;
 			this->gbDecoding->Text = L"Decoding/testing options";
 			// 
@@ -572,7 +630,7 @@ namespace FLACfrontend {
 			this->btnHelp->Location = System::Drawing::Point(412, 234);
 			this->btnHelp->Name = L"btnHelp";
 			this->btnHelp->Size = System::Drawing::Size(75, 23);
-			this->btnHelp->TabIndex = 13;
+			this->btnHelp->TabIndex = 14;
 			this->btnHelp->Text = L"&Help";
 			this->ttHelp->SetToolTip(this->btnHelp, L"Place your mouse pointer over an option to get more information");
 			this->btnHelp->UseVisualStyleBackColor = true;
@@ -584,7 +642,7 @@ namespace FLACfrontend {
 			this->btnAdvanced->Location = System::Drawing::Point(412, 167);
 			this->btnAdvanced->Name = L"btnAdvanced";
 			this->btnAdvanced->Size = System::Drawing::Size(75, 23);
-			this->btnAdvanced->TabIndex = 11;
+			this->btnAdvanced->TabIndex = 12;
 			this->btnAdvanced->Text = L"Ad&vanced";
 			this->ttHelp->SetToolTip(this->btnAdvanced, L"See advanced options");
 			this->btnAdvanced->UseVisualStyleBackColor = true;
@@ -596,7 +654,7 @@ namespace FLACfrontend {
 			this->buttonPreferences->Location = System::Drawing::Point(412, 205);
 			this->buttonPreferences->Name = L"buttonPreferences";
 			this->buttonPreferences->Size = System::Drawing::Size(75, 23);
-			this->buttonPreferences->TabIndex = 12;
+			this->buttonPreferences->TabIndex = 13;
 			this->buttonPreferences->Text = L"&Preferences";
 			this->ttHelp->SetToolTip(this->buttonPreferences, L"App\'s preferences");
 			this->buttonPreferences->UseVisualStyleBackColor = true;
@@ -607,7 +665,7 @@ namespace FLACfrontend {
 			this->btnAbout->Location = System::Drawing::Point(412, 263);
 			this->btnAbout->Name = L"btnAbout";
 			this->btnAbout->Size = System::Drawing::Size(75, 23);
-			this->btnAbout->TabIndex = 14;
+			this->btnAbout->TabIndex = 15;
 			this->btnAbout->Text = L"A&bout";
 			this->ttHelp->SetToolTip(this->btnAbout, L"Get version number of FLAC Frontend-H");
 			this->btnAbout->UseVisualStyleBackColor = true;
@@ -628,7 +686,7 @@ namespace FLACfrontend {
 			// textBoxMT
 			// 
 			this->textBoxMT->Enabled = false;
-			this->textBoxMT->Location = System::Drawing::Point(151, 63);
+			this->textBoxMT->Location = System::Drawing::Point(153, 63);
 			this->textBoxMT->Name = L"textBoxMT";
 			this->textBoxMT->Size = System::Drawing::Size(25, 20);
 			this->textBoxMT->TabIndex = 3;
@@ -637,13 +695,15 @@ namespace FLACfrontend {
 			this->ttHelp->SetToolTip(this->textBoxMT, L"-j##, --threads=##\r\nUse ## threads for encoding.\r\nNote!\r\nOnly compatible with FLA"
 				L"C version 1.5.0 or higher.");
 			this->textBoxMT->TextChanged += gcnew System::EventHandler(this, &Form1::textBoxMT_TextChanged);
+			this->textBoxMT->KeyPress += gcnew System::Windows::Forms::KeyPressEventHandler(this, &Form1::textBoxMT_KeyPress);
+			this->textBoxMT->Validating += gcnew System::ComponentModel::CancelEventHandler(this, &Form1::textBoxMT_Validating);
 			// 
 			// textBoxPrefixUser
 			// 
 			this->textBoxPrefixUser->Enabled = false;
-			this->textBoxPrefixUser->Location = System::Drawing::Point(183, 109);
+			this->textBoxPrefixUser->Location = System::Drawing::Point(185, 109);
 			this->textBoxPrefixUser->Name = L"textBoxPrefixUser";
-			this->textBoxPrefixUser->Size = System::Drawing::Size(277, 20);
+			this->textBoxPrefixUser->Size = System::Drawing::Size(275, 20);
 			this->textBoxPrefixUser->TabIndex = 6;
 			this->ttHelp->SetToolTip(this->textBoxPrefixUser, resources->GetString(L"textBoxPrefixUser.ToolTip"));
 			this->textBoxPrefixUser->TextChanged += gcnew System::EventHandler(this, &Form1::textBoxPrefixUser_TextChanged);
@@ -714,7 +774,7 @@ namespace FLACfrontend {
 			// 
 			this->textBoxR->Cursor = System::Windows::Forms::Cursors::Arrow;
 			this->textBoxR->Enabled = false;
-			this->textBoxR->Location = System::Drawing::Point(299, 17);
+			this->textBoxR->Location = System::Drawing::Point(300, 17);
 			this->textBoxR->Name = L"textBoxR";
 			this->textBoxR->ReadOnly = true;
 			this->textBoxR->Size = System::Drawing::Size(21, 20);
@@ -727,7 +787,7 @@ namespace FLACfrontend {
 			// 
 			this->trackBarR->Enabled = false;
 			this->trackBarR->LargeChange = 1;
-			this->trackBarR->Location = System::Drawing::Point(326, 13);
+			this->trackBarR->Location = System::Drawing::Point(327, 13);
 			this->trackBarR->Maximum = 8;
 			this->trackBarR->Name = L"trackBarR";
 			this->trackBarR->Size = System::Drawing::Size(119, 45);
@@ -777,6 +837,7 @@ namespace FLACfrontend {
 			// 
 			// buttonClearCommandLine
 			// 
+			this->buttonClearCommandLine->Enabled = false;
 			this->buttonClearCommandLine->Location = System::Drawing::Point(346, 19);
 			this->buttonClearCommandLine->Name = L"buttonClearCommandLine";
 			this->buttonClearCommandLine->Size = System::Drawing::Size(48, 22);
@@ -788,48 +849,38 @@ namespace FLACfrontend {
 			// 
 			// groupBoxAdditionalOptions
 			// 
-			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxRiceParameterSearch);
-			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxExactRice);
-			this->groupBoxAdditionalOptions->Controls->Add(this->chkIgnoreChunkSize);
-			this->groupBoxAdditionalOptions->Controls->Add(this->textBoxR);
-			this->groupBoxAdditionalOptions->Controls->Add(this->trackBarR);
-			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxOptionR);
-			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxNoPadding);
-			this->groupBoxAdditionalOptions->Controls->Add(this->textBoxMT);
-			this->groupBoxAdditionalOptions->Controls->Add(this->textBoxPrefixUser);
 			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxOptionP);
-			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxAddPrefix);
 			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxOptionE);
 			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxOptionMT);
+			this->groupBoxAdditionalOptions->Controls->Add(this->textBoxMT);
+			this->groupBoxAdditionalOptions->Controls->Add(this->chkIgnoreChunkSize);
+			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxAddPrefix);
+			this->groupBoxAdditionalOptions->Controls->Add(this->textBoxPrefixUser);
+			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxOptionR);
+			this->groupBoxAdditionalOptions->Controls->Add(this->textBoxR);
+			this->groupBoxAdditionalOptions->Controls->Add(this->trackBarR);
+			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxNoPadding);
+			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxExactRice);
+			this->groupBoxAdditionalOptions->Controls->Add(this->checkBoxRiceParameterSearch);
 			this->groupBoxAdditionalOptions->Location = System::Drawing::Point(12, 292);
 			this->groupBoxAdditionalOptions->Name = L"groupBoxAdditionalOptions";
 			this->groupBoxAdditionalOptions->Size = System::Drawing::Size(469, 138);
-			this->groupBoxAdditionalOptions->TabIndex = 7;
+			this->groupBoxAdditionalOptions->TabIndex = 8;
 			this->groupBoxAdditionalOptions->TabStop = false;
 			this->groupBoxAdditionalOptions->Text = L"Additional options";
 			// 
 			// grpbCuesheet
 			// 
-			this->grpbCuesheet->Controls->Add(this->buttonClearCuesheet);
 			this->grpbCuesheet->Controls->Add(this->checkCuesheet);
 			this->grpbCuesheet->Controls->Add(this->txtCuesheet);
+			this->grpbCuesheet->Controls->Add(this->buttonClearCuesheet);
 			this->grpbCuesheet->Controls->Add(this->btnCueSheet);
 			this->grpbCuesheet->Location = System::Drawing::Point(12, 496);
 			this->grpbCuesheet->Name = L"grpbCuesheet";
 			this->grpbCuesheet->Size = System::Drawing::Size(469, 54);
-			this->grpbCuesheet->TabIndex = 9;
+			this->grpbCuesheet->TabIndex = 10;
 			this->grpbCuesheet->TabStop = false;
 			this->grpbCuesheet->Text = L"Embed cuesheet (only for encoding)";
-			// 
-			// buttonClearCuesheet
-			// 
-			this->buttonClearCuesheet->Location = System::Drawing::Point(346, 19);
-			this->buttonClearCuesheet->Name = L"buttonClearCuesheet";
-			this->buttonClearCuesheet->Size = System::Drawing::Size(48, 22);
-			this->buttonClearCuesheet->TabIndex = 2;
-			this->buttonClearCuesheet->Text = L"Clear";
-			this->buttonClearCuesheet->UseVisualStyleBackColor = true;
-			this->buttonClearCuesheet->Click += gcnew System::EventHandler(this, &Form1::buttonClearCuesheet_Click);
 			// 
 			// checkCuesheet
 			// 
@@ -844,13 +895,26 @@ namespace FLACfrontend {
 			// 
 			// txtCuesheet
 			// 
+			this->txtCuesheet->Enabled = false;
 			this->txtCuesheet->Location = System::Drawing::Point(78, 20);
 			this->txtCuesheet->Name = L"txtCuesheet";
 			this->txtCuesheet->Size = System::Drawing::Size(262, 20);
 			this->txtCuesheet->TabIndex = 1;
 			// 
+			// buttonClearCuesheet
+			// 
+			this->buttonClearCuesheet->Enabled = false;
+			this->buttonClearCuesheet->Location = System::Drawing::Point(346, 19);
+			this->buttonClearCuesheet->Name = L"buttonClearCuesheet";
+			this->buttonClearCuesheet->Size = System::Drawing::Size(48, 22);
+			this->buttonClearCuesheet->TabIndex = 2;
+			this->buttonClearCuesheet->Text = L"Clear";
+			this->buttonClearCuesheet->UseVisualStyleBackColor = true;
+			this->buttonClearCuesheet->Click += gcnew System::EventHandler(this, &Form1::buttonClearCuesheet_Click);
+			// 
 			// btnCueSheet
 			// 
+			this->btnCueSheet->Enabled = false;
 			this->btnCueSheet->Location = System::Drawing::Point(400, 19);
 			this->btnCueSheet->Name = L"btnCueSheet";
 			this->btnCueSheet->Size = System::Drawing::Size(60, 22);
@@ -861,14 +925,14 @@ namespace FLACfrontend {
 			// 
 			// grpbExtraOptions
 			// 
-			this->grpbExtraOptions->Controls->Add(this->buttonClearCommandLine);
 			this->grpbExtraOptions->Controls->Add(this->checkCommandLine);
 			this->grpbExtraOptions->Controls->Add(this->comboBoxCommandLine);
+			this->grpbExtraOptions->Controls->Add(this->buttonClearCommandLine);
 			this->grpbExtraOptions->Controls->Add(this->btnCommandHelp);
 			this->grpbExtraOptions->Location = System::Drawing::Point(12, 436);
 			this->grpbExtraOptions->Name = L"grpbExtraOptions";
 			this->grpbExtraOptions->Size = System::Drawing::Size(469, 54);
-			this->grpbExtraOptions->TabIndex = 8;
+			this->grpbExtraOptions->TabIndex = 9;
 			this->grpbExtraOptions->TabStop = false;
 			this->grpbExtraOptions->Text = L"Extra command line options";
 			// 
@@ -883,26 +947,24 @@ namespace FLACfrontend {
 			this->checkCommandLine->UseVisualStyleBackColor = true;
 			this->checkCommandLine->CheckedChanged += gcnew System::EventHandler(this, &Form1::checkCommandLine_CheckedChanged);
 			// 
-			// txtCommandLine
-			// 
-//			this->txtCommandLine->Location = System::Drawing::Point(78, 20);
-//			this->txtCommandLine->Name = L"txtCommandLine";
-//			this->txtCommandLine->Size = System::Drawing::Size(84, 20);
-//			this->txtCommandLine->TabIndex = 1;
-//			this->txtCommandLine->Visible = false;
-			// 
 			// comboBoxCommandLine
 			// 
 			this->comboBoxCommandLine->AutoCompleteMode = System::Windows::Forms::AutoCompleteMode::Suggest;
 			this->comboBoxCommandLine->AutoCompleteSource = System::Windows::Forms::AutoCompleteSource::ListItems;
+			this->comboBoxCommandLine->Enabled = false;
 			this->comboBoxCommandLine->FormattingEnabled = true;
 			this->comboBoxCommandLine->Location = System::Drawing::Point(78, 20);
 			this->comboBoxCommandLine->Name = L"comboBoxCommandLine";
 			this->comboBoxCommandLine->Size = System::Drawing::Size(262, 21);
 			this->comboBoxCommandLine->TabIndex = 1;
+			this->comboBoxCommandLine->TextChanged += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_TextChanged);
+			this->comboBoxCommandLine->KeyDown += gcnew System::Windows::Forms::KeyEventHandler(this, &Form1::comboBoxCommandLine_KeyDown);
+			this->comboBoxCommandLine->Leave += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_Leave);
+			this->comboBoxCommandLine->Validated += gcnew System::EventHandler(this, &Form1::comboBoxCommandLine_Validated);
 			// 
 			// btnCommandHelp
 			// 
+			this->btnCommandHelp->Enabled = false;
 			this->btnCommandHelp->Location = System::Drawing::Point(400, 19);
 			this->btnCommandHelp->Name = L"btnCommandHelp";
 			this->btnCommandHelp->Size = System::Drawing::Size(60, 22);
@@ -914,42 +976,53 @@ namespace FLACfrontend {
 			// openCueSheet
 			// 
 			this->openCueSheet->Filter = L"Cuesheet|*.cue";
+			this->openCueSheet->RestoreDirectory = true;
+			// 
+			// btnViewTags
+			// 
+			this->btnViewTags->Location = System::Drawing::Point(412, 70);
+			this->btnViewTags->Name = L"btnViewTags";
+			this->btnViewTags->Size = System::Drawing::Size(75, 23);
+			this->btnViewTags->TabIndex = 3;
+			this->btnViewTags->Text = L"View tags";
+			this->btnViewTags->UseVisualStyleBackColor = true;
+			this->btnViewTags->Visible = false;
+			this->btnViewTags->Click += gcnew System::EventHandler(this, &Form1::btnViewTags_Click);
 			// 
 			// Form1
 			// 
-			this->AllowDrop = true;
 			this->AutoScaleDimensions = System::Drawing::SizeF(6, 13);
 			this->AutoScaleMode = System::Windows::Forms::AutoScaleMode::Font;
 			this->ClientSize = System::Drawing::Size(493, 666);
-			this->Controls->Add(this->grpbCuesheet);
-			this->Controls->Add(this->grpbExtraOptions);
+			this->Controls->Add(this->lstFiles);
+			this->Controls->Add(this->btnAdd);
+			this->Controls->Add(this->btnRemove);
+			this->Controls->Add(this->btnViewTags);
+			this->Controls->Add(this->btnClear);
+			this->Controls->Add(this->gbEncoding);
+			this->Controls->Add(this->gbGeneral);
+			this->Controls->Add(this->gbDecoding);
 			this->Controls->Add(this->groupBoxAdditionalOptions);
-			this->Controls->Add(this->btnAbout);
+			this->Controls->Add(this->grpbExtraOptions);
+			this->Controls->Add(this->grpbCuesheet);
+			this->Controls->Add(this->gbOutputDir);
 			this->Controls->Add(this->btnAdvanced);
 			this->Controls->Add(this->buttonPreferences);
 			this->Controls->Add(this->btnHelp);
-			this->Controls->Add(this->gbDecoding);
-			this->Controls->Add(this->gbGeneral);
-			this->Controls->Add(this->btnExit);
-			this->Controls->Add(this->btnFingerprint);
-			this->Controls->Add(this->btnTest);
-			this->Controls->Add(this->btnDecode);
+			this->Controls->Add(this->btnAbout);
 			this->Controls->Add(this->btnEncode);
-			this->Controls->Add(this->gbOutputDir);
-			this->Controls->Add(this->gbEncoding);
-			this->Controls->Add(this->btnClear);
-			this->Controls->Add(this->btnRemove);
-			this->Controls->Add(this->btnAdd);
-			this->Controls->Add(this->lstFiles);
+			this->Controls->Add(this->btnDecode);
+			this->Controls->Add(this->btnTest);
+			this->Controls->Add(this->btnFingerprint);
+			this->Controls->Add(this->btnExit);
 			this->FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedSingle;
 			this->Icon = (cli::safe_cast<System::Drawing::Icon^>(resources->GetObject(L"$this.Icon")));
 			this->MaximizeBox = false;
 			this->Name = L"Form1";
 			this->Text = L"FLAC Frontend-H";
+			this->FormClosing += gcnew System::Windows::Forms::FormClosingEventHandler(this, &Form1::Form1_FormClosing);
 			this->Load += gcnew System::EventHandler(this, &Form1::Form1_Load);
 			this->Shown += gcnew System::EventHandler(this, &Form1::Form1_Shown);
-			this->DragDrop += gcnew System::Windows::Forms::DragEventHandler(this, &Form1::lstFiles_DragDrop);
-			this->DragEnter += gcnew System::Windows::Forms::DragEventHandler(this, &Form1::lstFiles_DragEnter);
 			this->gbEncoding->ResumeLayout(false);
 			this->gbEncoding->PerformLayout();
 			(cli::safe_cast<System::ComponentModel::ISupportInitialize^>(this->tbLevel))->EndInit();
@@ -972,11 +1045,18 @@ namespace FLACfrontend {
 #pragma endregion
 
 	private: void SaveSettings(String^ path) {
+		StreamWriter^ writer = nullptr;
 		try {
-			StreamWriter^ writer = gcnew StreamWriter(path);
+			writer = gcnew StreamWriter(path);
 			writer->WriteLine("CompressionLevel: " + tbLevel->Value.ToString());
 			writer->WriteLine("VerifyAfterEncoding: " + chkVerify->Checked.ToString());
 			writer->WriteLine("ReplayGainEnabled: " + chkReplayGain->Checked.ToString());
+			writer->WriteLine("ReplayGainAlbumEnabled: " + chkReplayGainAlbum->Checked.ToString());
+			String^ replayGainAlbumByMode =
+				radioButtonReplayGainAlbum_By_List->Checked ? "List" :
+				radioButtonReplayGainAlbum_By_Folder->Checked ? "Folder" :
+				radioButtonReplayGainAlbum_By_Tags->Checked ? "Tags" : "List";
+			writer->WriteLine("ReplayGainAlbumBy: " + replayGainAlbumByMode);
 			writer->WriteLine("OptionP: " + checkBoxOptionP->Checked.ToString());
 			writer->WriteLine("OptionE: " + checkBoxOptionE->Checked.ToString());
 			writer->WriteLine("OptionMT: " + checkBoxOptionMT->Checked.ToString());
@@ -986,26 +1066,33 @@ namespace FLACfrontend {
 			writer->WriteLine("OptionR: " + checkBoxOptionR->Checked.ToString());
 			writer->WriteLine("RLevel: " + trackBarR->Value.ToString());
 			writer->WriteLine("NoPadding: " + checkBoxNoPadding->Checked.ToString());
-			//			writer->WriteLine("ExactRice: " + checkBoxExactRice->Checked.ToString());
-			//			writer->WriteLine("RiceParameterSearch: " + checkBoxRiceParameterSearch->Checked.ToString());
+			//writer->WriteLine("ExactRice: " + checkBoxExactRice->Checked.ToString());
+			//writer->WriteLine("RiceParameterSearch: " + checkBoxRiceParameterSearch->Checked.ToString());
 			writer->WriteLine("Overwrite: " + checkBoxOverwrite->Checked.ToString());
 			writer->WriteLine("CheckForUpdatesOnStartup: " + this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked.ToString());
 			writer->WriteLine("IgnoredVersion: " + ignoredVersion);
 			writer->WriteLine("DontPreserveTimestampsPermissions: " + this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked.ToString());
-			//			writer->WriteLine("IgnoreReadOnly: " + this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked.ToString());
+			writer->WriteLine("DoNotAddDuplicatesToList: " + this->PreferencesDialog->checkBoxDoNotAddDuplicatesToList->Checked.ToString());
+			writer->WriteLine("ProcessPriority: " + this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex.ToString());
+			writer->WriteLine("ShowViewTagsButton: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked.ToString());
+			writer->WriteLine("ShowViewTagsWindow: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked.ToString());
+			writer->WriteLine("ParallelTagsReading: " + this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked.ToString());
+
+			if (!String::IsNullOrEmpty(lastOutputDirectory)) {
+				writer->WriteLine("LastOutputDirectory: " + lastOutputDirectory);
+			}
+
+			//writer->WriteLine("IgnoreReadOnly: " + this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked.ToString());
 			writer->WriteLine("EnableCommandLine: " + checkCommandLine->Checked.ToString());
 			writer->WriteLine("SaveCommandLineHistory: " + this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked.ToString());
 			writer->WriteLine("CommandLineHistoryLimit: " + this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value.ToString());
-			//			writer->WriteLine("CommandLineOptions: " + txtCommandLine->Text);
 			writer->WriteLine("CommandLineOptions: " + comboBoxCommandLine->Text);
-	 		writer->WriteLine("ProcessPriority: " + this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex.ToString());
 
 			if (PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
-				for each(String ^ cmd in comboBoxCommandLine->Items) {
+				for each (String ^ cmd in comboBoxCommandLine->Items) {
 					writer->WriteLine("CommandLineHistory: " + cmd);
 				}
 			}
-			delete writer;
 		}
 		catch (Exception^ ex) {
 			MessageBox::Show(
@@ -1015,87 +1102,143 @@ namespace FLACfrontend {
 				MessageBoxIcon::Error
 			);
 		}
+		finally {
+			if (writer != nullptr) {
+				delete writer;
+			}
+		}
 	}
 	private: void LoadSettings(String^ path) {
-		if (File::Exists(path)) {
-			StreamReader^ reader = gcnew StreamReader(path);
+		if (!File::Exists(path)) return;
 
-			while (!reader->EndOfStream) {
-				String^ line = reader->ReadLine();
-				array<String^>^ parts = line->Split(':');
-				if (parts->Length == 2) {
-					String^ key = parts[0]->Trim();
-					String^ value = parts[1]->Trim();
+		try {
+			StreamReader^ reader = gcnew StreamReader(path);
+			try {
+				while (!reader->EndOfStream) {
+					String^ line = reader->ReadLine();
+					// Split only on the first colon so paths like "C:\Music" are not broken.
+					int colonIdx = line->IndexOf(':');
+					if (colonIdx <= 0) continue;
+					String^ key = line->Substring(0, colonIdx)->Trim();
+					String^ value = line->Substring(colonIdx + 1)->Trim();
 
 					if (key == "CompressionLevel") {
-						tbLevel->Value = Int32::Parse(value);
+						int v = 0;
+						if (Int32::TryParse(value, v)) {
+							// Clamp to TrackBar range
+							if (v < tbLevel->Minimum) v = tbLevel->Minimum;
+							if (v > tbLevel->Maximum) v = tbLevel->Maximum;
+							tbLevel->Value = v;
+						}
 					}
 					else if (key == "VerifyAfterEncoding") {
-						chkVerify->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) chkVerify->Checked = b;
 					}
 					else if (key == "ReplayGainEnabled") {
-						chkReplayGain->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) chkReplayGain->Checked = b;
+					}
+					else if (key == "ReplayGainAlbumEnabled") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) chkReplayGainAlbum->Checked = b;
+					}
+					else if (key == "ReplayGainAlbumBy") {
+						if (value == "List") radioButtonReplayGainAlbum_By_List->Checked = true;
+						else if (value == "Folder") radioButtonReplayGainAlbum_By_Folder->Checked = true;
+						else if (value == "Tags") radioButtonReplayGainAlbum_By_Tags->Checked = true;
 					}
 					else if (key == "OptionP") {
-						checkBoxOptionP->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkBoxOptionP->Checked = b;
 					}
 					else if (key == "OptionE") {
-						checkBoxOptionE->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkBoxOptionE->Checked = b;
 					}
 					else if (key == "OptionMT") {
-						checkBoxOptionMT->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkBoxOptionMT->Checked = b;
 					}
 					else if (key == "MTThreads") {
-						textBoxMT->Text = value;
+						// Only accept non-negative integers; otherwise keep default "1".
+						int v = 0;
+						if (Int32::TryParse(value, v) && v >= 0) {
+							textBoxMT->Text = v.ToString();
+						}
 					}
 					else if (key == "AddPrefix") {
-						checkBoxAddPrefix->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkBoxAddPrefix->Checked = b;
 					}
 					else if (key == "PrefixUser") {
 						textBoxPrefixUser->Text = value;
 					}
 					else if (key == "OptionR") {
-						checkBoxOptionR->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkBoxOptionR->Checked = b;
 					}
 					else if (key == "RLevel") {
-						trackBarR->Value = Int32::Parse(value);
+						int v = 0;
+						if (Int32::TryParse(value, v)) {
+							// Clamp to TrackBar range
+							if (v < trackBarR->Minimum) v = trackBarR->Minimum;
+							if (v > trackBarR->Maximum) v = trackBarR->Maximum;
+							trackBarR->Value = v;
+						}
 					}
 					else if (key == "NoPadding") {
-						checkBoxNoPadding->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkBoxNoPadding->Checked = b;
 					}
-					//					else if (key == "ExactRice") {
-					//						checkBoxExactRice->Checked = Boolean::Parse(value);
-					//					}
-					//					else if (key == "RiceParameterSearch") {
-					//						checkBoxRiceParameterSearch->Checked = Boolean::Parse(value);
-					//					}
+					//else if (key == "ExactRice") {
+					//    bool b = false;
+					//    if (Boolean::TryParse(value, b)) checkBoxExactRice->Checked = b;
+					//}
+					//else if (key == "RiceParameterSearch") {
+					//    bool b = false;
+					//    if (Boolean::TryParse(value, b)) checkBoxRiceParameterSearch->Checked = b;
+					//}
 					else if (key == "Overwrite") {
-						checkBoxOverwrite->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkBoxOverwrite->Checked = b;
 					}
 					else if (key == "CheckForUpdatesOnStartup") {
-						this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked = b;
 					}
 					else if (key == "IgnoredVersion") {
 						ignoredVersion = value;
 					}
 					else if (key == "DontPreserveTimestampsPermissions") {
-						this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked = b;
 					}
-					//					else if (key == "IgnoreReadOnly") {
-					//						this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked = Boolean::Parse(value);
-					//					}
+					else if (key == "DoNotAddDuplicatesToList") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxDoNotAddDuplicatesToList->Checked = b;
+					}
+					//else if (key == "IgnoreReadOnly") {
+					//    bool b = false;
+					//    if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked = b;
+					//}
 					else if (key == "EnableCommandLine") {
-						checkCommandLine->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) checkCommandLine->Checked = b;
 					}
 					else if (key == "SaveCommandLineHistory") {
-						this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked = Boolean::Parse(value);
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked = b;
 					}
 					else if (key == "CommandLineHistoryLimit") {
-						this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value = Int32::Parse(value);
+						Decimal v = 0;
+						if (Decimal::TryParse(value, v)) {
+							NumericUpDown^ nud = this->PreferencesDialog->numericUpDownCommandLineHistoryLimit;
+							if (v < nud->Minimum) v = nud->Minimum;
+							if (v > nud->Maximum) v = nud->Maximum;
+							nud->Value = v;
+						}
 					}
-					//					else if (key == "CommandLineOptions") {
-					//						txtCommandLine->Text = value;
-					//					}
 					else if (key == "CommandLineOptions") {
 						comboBoxCommandLine->Text = value;
 					}
@@ -1103,27 +1246,53 @@ namespace FLACfrontend {
 						comboBoxCommandLine->Items->Add(value);
 					}
 					else if (key == "ProcessPriority") {
- 						int idx = Int32::Parse(value);
- 						if (idx >= 0 && idx < this->PreferencesDialog->comboBoxProcessPriority->Items->Count) {
- 							this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex = idx;
+						int idx = 0;
+						if (Int32::TryParse(value, idx)) {
+							if (idx >= 0 && idx < this->PreferencesDialog->comboBoxProcessPriority->Items->Count) {
+								this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex = idx;
+							}
+						}
+					}
+					else if (key == "ShowViewTagsButton") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked = b;
+					}
+					else if (key == "ShowViewTagsWindow") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked = b;
+					}
+					else if (key == "ParallelTagsReading") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked = b;
+					}
+					else if (key == "LastOutputDirectory") {
+						// Restore the last output directory for the folder browser dialog.
+						if (!String::IsNullOrEmpty(value) && Directory::Exists(value)) {
+							lastOutputDirectory = value;
 						}
 					}
 				}
 			}
-			reader->Close();
+			finally {
+				reader->Close();
+			}
+		}
+		catch (Exception^) {
+			// settings.txt could not be read (locked, deleted, corrupted, etc.).
+			// Silently fall back to defaults; the app must still start.
 		}
 	}
 	private: System::Diagnostics::ProcessPriorityClass GetSelectedPriority() {
 		switch (this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex) {
-			case 0: return System::Diagnostics::ProcessPriorityClass::Idle;
-			case 1: return System::Diagnostics::ProcessPriorityClass::BelowNormal;
-			case 2: return System::Diagnostics::ProcessPriorityClass::Normal;
-			case 3: return System::Diagnostics::ProcessPriorityClass::AboveNormal;
-			case 4: return System::Diagnostics::ProcessPriorityClass::High;
-			default: return System::Diagnostics::ProcessPriorityClass::Normal;
+		case 0: return System::Diagnostics::ProcessPriorityClass::Idle;
+		case 1: return System::Diagnostics::ProcessPriorityClass::BelowNormal;
+		case 2: return System::Diagnostics::ProcessPriorityClass::Normal;
+		case 3: return System::Diagnostics::ProcessPriorityClass::AboveNormal;
+		case 4: return System::Diagnostics::ProcessPriorityClass::High;
+		default: return System::Diagnostics::ProcessPriorityClass::Normal;
 		}
 	}
-	private: void CheckForUpdate(){
+	private: void CheckForUpdate() {
 		try {
 			// Enable modern TLS protocols for secure connection
 			ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(3072 | 768 | 192); // TLS 1.0, 1.1 and 1.2
@@ -1138,9 +1307,9 @@ namespace FLACfrontend {
 			Version^ latest = ParseVersion(latestFullVersion);
 
 			// Compare versions
-			if (latest != nullptr && current != nullptr && latest > current){
+			if (latest != nullptr && current != nullptr && latest > current) {
 				// Check if this version was already ignored
-				if (ignoredVersion != nullptr && ignoredVersion == latestFullVersion){
+				if (ignoredVersion != nullptr && ignoredVersion == latestFullVersion) {
 					return; // Skip showing dialog
 				}
 
@@ -1196,14 +1365,56 @@ namespace FLACfrontend {
 		p->WaitForExit();
 		return output->Trim();
 	}
+	private: bool IsSupportedAudioFile(String^ path) {
+		if (String::IsNullOrEmpty(path)) return false;
+		// Long-path-safe getter: BCL Path::GetExtension normalizes the path
+		// and may throw PathTooLongException for paths >= 260 characters.
+		// GetExtensionSafe already returns the extension in lower case.
+		String^ ext = TagReader::GetExtensionSafe(path);
+		return (ext == ".wav" || ext == ".flac" || ext == ".ogg" || ext == ".oga" || ext == ".aiff" || ext == ".w64" || ext == ".raw");
+	}
+	private: bool TryAddFileToList(String^ path) {
+		// Windows XP Explorer passes 8.3 SHORT paths via drag-and-drop (and
+		// sometimes via common dialogs) whenever the full path exceeds
+		// MAX_PATH (260 chars). In 8.3 form the extension is truncated to
+		// 3 chars (.flac -> .FLA), so such files fail the extension check
+		// below, and short names would later corrupt output file names.
+		// Resolve every path component to its long form first. For paths
+		// that are already long this changes nothing.
+		String^ resolvedPath = TagReader::GetLongPathSafe(path);
+
+		// Reject unsupported extensions
+		if (!IsSupportedAudioFile(resolvedPath)) {
+			return false;
+		}
+
+		// If enabled, reject files already in the list.
+		// The dictionary is kept up to date regardless of the preference, so enabling
+		// it later still prevents adding files that were already loaded.
+		if (this->PreferencesDialog->checkBoxDoNotAddDuplicatesToList->Checked &&
+			this->loadedFilePaths->ContainsKey(resolvedPath) &&
+			this->loadedFilePaths[resolvedPath] > 0) {
+			return false;
+		}
+
+		// Increment reference count
+		if (this->loadedFilePaths->ContainsKey(resolvedPath)) {
+			this->loadedFilePaths[resolvedPath]++;
+		}
+		else {
+			this->loadedFilePaths[resolvedPath] = 1;
+		}
+
+		this->lstFiles->Items->Add(resolvedPath);
+		return true;
+	}
+
 	private: System::Void checkCommandLine_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
-//		txtCommandLine->Enabled = checkCommandLine->Checked;
 		comboBoxCommandLine->Enabled = checkCommandLine->Checked;
 		buttonClearCommandLine->Enabled = checkCommandLine->Checked;
 		btnCommandHelp->Enabled = checkCommandLine->Checked;
 	}
 	private: System::Void buttonClearCommandLine_Click(System::Object^ sender, System::EventArgs^ e) {
-//		txtCommandLine->Clear();
 		if (Control::ModifierKeys == Keys::Shift) {
 			comboBoxCommandLine->Items->Clear();
 			comboBoxCommandLine->Text = "";
@@ -1215,63 +1426,40 @@ namespace FLACfrontend {
 			comboBoxCommandLine->Focus();
 		}
 	}
-//	private: System::Void btnCommandHelp_Click(System::Object^ sender, System::EventArgs^ e) {
-//		COORD c;
-//
-//		FreeConsole();
-//		AllocConsole();
-//		c.X = 80; c.Y = 600;
-//		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
-//
-//		Process^ p = gcnew Process();
-//		p->StartInfo->FileName = "tools/flac.exe";
-//		p->StartInfo->UseShellExecute = false;
-//		p->StartInfo->Arguments = "-h";
-//		p->Start();
-//		p->WaitForExit();
-//		   
-//		// Add pause to let console window stay
-//		p->StartInfo->FileName = "cmd";
-//		p->StartInfo->Arguments = "/c PAUSE";
-//		p->Start();
-//		p->WaitForExit();
-//
-//		FreeConsole();
-//	}
 	private: System::Void btnCommandHelp_Click(System::Object^ sender, System::EventArgs^ e) {
 		try {
-		Process^ p = gcnew Process();
-		p->StartInfo->FileName = "tools/flac.exe";
-		p->StartInfo->Arguments = "-h";
-		p->StartInfo->UseShellExecute = false;
-		p->StartInfo->RedirectStandardOutput = true;
-		p->StartInfo->RedirectStandardError = true;
-		p->StartInfo->CreateNoWindow = true;
-		
-		p->Start();
+			Process^ p = gcnew Process();
+			p->StartInfo->FileName = "tools/flac.exe";
+			p->StartInfo->Arguments = "-h";
+			p->StartInfo->UseShellExecute = false;
+			p->StartInfo->RedirectStandardOutput = true;
+			p->StartInfo->RedirectStandardError = true;
+			p->StartInfo->CreateNoWindow = true;
 
-		String^ output = p->StandardOutput->ReadToEnd();
-		String^ error = p->StandardError->ReadToEnd();
-		p->WaitForExit();
+			p->Start();
 
-		if (!String::IsNullOrEmpty(error)) {
-			MessageBox::Show("Error launching flac.exe:\n" + error, "Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
-			return;
-		}
+			String^ output = p->StandardOutput->ReadToEnd();
+			String^ error = p->StandardError->ReadToEnd();
+			p->WaitForExit();
 
-		// Create and configure the help form
-		CommandLineHelp^ helpForm = gcnew CommandLineHelp();
-		helpForm->SetText(output);
-		
-		// Position the help form to the right of the main window
-		helpForm->StartPosition = FormStartPosition::Manual;
-		helpForm->Location = Point(this->Location.X + this->Width, this->Location.Y);
-		
-		// Set height equal to the main window's height
-		helpForm->Size = System::Drawing::Size(helpForm->Width, this->Height);
+			if (!String::IsNullOrEmpty(error)) {
+				MessageBox::Show("Error launching flac.exe:\n" + error, "Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
+				return;
+			}
 
-		// Show the help form non-modally (user can interact with both forms)
-		helpForm->Show(this);
+			// Create and configure the help form
+			CommandLineHelp^ helpForm = gcnew CommandLineHelp();
+			helpForm->SetText(output);
+
+			// Position the help form to the right of the main window
+			helpForm->StartPosition = FormStartPosition::Manual;
+			helpForm->Location = Point(this->Location.X + this->Width, this->Location.Y);
+
+			// Set height equal to the main window's height
+			helpForm->Size = System::Drawing::Size(helpForm->Width, this->Height);
+
+			// Show the help form non-modally (user can interact with both forms)
+			helpForm->Show(this);
 		}
 		catch (Exception^ ex) {
 			MessageBox::Show("Failed to open help: " + ex->Message, "Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
@@ -1290,41 +1478,119 @@ namespace FLACfrontend {
 		txtCuesheet->Text = openCueSheet->FileName;
 	}
 
-		   // -------------------------------//
+		   // --------------------------------//
 		   // --- Right column of buttons --- //
-		   // -------------------------------//
+		   // --------------------------------//
 
 	private: System::Void btnAdd_Click(System::Object^ sender, System::EventArgs^ e) {
 		dlgAddFile->ShowDialog();
 	}
-
 	private: System::Void dlgAddFile_FileOk(System::Object^ sender, System::ComponentModel::CancelEventArgs^ e) {
-		lstFiles->Items->AddRange(dlgAddFile->FileNames);
+		// Defensive: OpenFileDialog can return non-standard names if the user types them manually or pastes a path.
+		for each (String ^ filePath in dlgAddFile->FileNames) {
+			TryAddFileToList(filePath);
+		}
 	}
-
 	private: System::Void btnClear_Click(System::Object^ sender, System::EventArgs^ e) {
 		lstFiles->Items->Clear();
+		this->loadedFilePaths->Clear();
 	}
-
 	private: System::Void btnRemove_Click(System::Object^ sender, System::EventArgs^ e) {
-		lstFiles->Items->Remove(lstFiles->SelectedItem);
-	}
+		if (lstFiles->SelectedIndex < 0) return;
 
+		String^ path = lstFiles->SelectedItem->ToString();
+
+		// Decrement reference count; drop the key when the last copy is gone.
+		if (this->loadedFilePaths->ContainsKey(path)) {
+			this->loadedFilePaths[path]--;
+			if (this->loadedFilePaths[path] <= 0) {
+				this->loadedFilePaths->Remove(path);
+			}
+		}
+
+		// RemoveAt(index) removes exactly the entry the user selected,
+		// unlike Remove(value) which removes the first match.
+		lstFiles->Items->RemoveAt(lstFiles->SelectedIndex);
+	}
+	private: System::Void btnViewTags_Click(System::Object^ sender, System::EventArgs^ e)
+	{
+		// Combined View Tags + View Groups handler.
+		if (lstFiles->Items->Count == 0)
+		{
+			MessageBox::Show("No files in the list to view tags from.", "No files", MessageBoxButtons::OK, MessageBoxIcon::Information);
+			return;
+		}
+
+		this->Cursor = Cursors::WaitCursor;
+		//this->Enabled = false;
+		try
+		{
+			// Collect files
+			List<String^>^ fileList = gcnew List<String^>();
+			Dictionary<String^, bool>^ seenFiles = gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
+			for each (String ^ f in lstFiles->Items) {
+				// Deduplicate
+				if (seenFiles->ContainsKey(f)) {
+					continue;
+				}
+				seenFiles->Add(f, true);
+				fileList->Add(f);
+			}
+
+			// Check if we have any files
+			if (fileList->Count == 0) {
+				MessageBox::Show(
+					"No files in the list to view tags from.",
+					"No files",
+					MessageBoxButtons::OK,
+					MessageBoxIcon::Information
+				);
+				return;
+			}
+
+			// Apply the parallel tag reading preference for this batch operation.
+			TagReader::UseParallelTagReading = this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked;
+
+			// PART 1: TAG REPORT (Centralized in TagReader)
+			String^ tagOutputText = TagReader::BuildTagReport(fileList);
+
+			// PART 2: ALBUM GROUPING REPORT
+			AlbumGroupingResult^ grouping = TagReader::GroupByTags(fileList);
+			String^ groupOutputText = TagReader::BuildReport(grouping, false);
+
+			// PART 3: Show the combined TagViewer (Non-modal, centered manually)
+			TagViewer^ viewer = gcnew TagViewer();
+			viewer->SetText(tagOutputText);
+			viewer->SetAlbumGroupsText(groupOutputText);
+			viewer->ApplyMode(TagViewer::ViewerMode::ViewOnly, TagViewer::InitialTab::Tags, "Tag Viewer");
+			viewer->StartPosition = FormStartPosition::Manual;
+			int centerX = this->Left + (this->Width - viewer->Width) / 2;
+			int centerY = this->Top + (this->Height - viewer->Height) / 2;
+			viewer->Location = System::Drawing::Point(centerX, centerY);
+			viewer->Show(this);
+		}
+		catch (Exception^ ex)
+		{
+			MessageBox::Show("Error viewing tags: " + ex->Message, "Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
+		}
+		finally
+		{
+			this->Cursor = Cursors::Default;
+			//this->Enabled = true;
+		}
+	}
 	private: System::Void btnAdvanced_Click(System::Object^ sender, System::EventArgs^ e) {
 		AdvDialog->ShowDialog();
 	}
-
 	private: System::Void buttonPreferences_Click(System::Object^ sender, System::EventArgs^ e) {
 		if (PreferencesDialog->ShowDialog() == ::DialogResult::OK)
 		{
 			SaveSettings("settings.txt");
 		}
 	}
-
 	private: System::Void btnHelp_Click(System::Object^ sender, System::EventArgs^ e) {
 		ttHelp->Show("Place your mouse pointer over a specific option to get more information", btnHelp);
 	}
-
 	private: System::Void btnAbout_Click(System::Object^ sender, System::EventArgs^ e) {
 		String^ flacVersion = GetFlacVersion();
 		String^ message = "FLAC Frontend-H v" + this->programVersion + "\n"
@@ -1344,27 +1610,26 @@ namespace FLACfrontend {
 		}
 	}
 
-		   // ----------------------------------//
+		   // -----------------------------------//
 		   // --- Setting fields interaction --- //
-		   // ----------------------------------//
+		   // -----------------------------------//
 
 	private: System::Void tbLevel_ValueChanged(System::Object^ sender, System::EventArgs^ e) {
 		textLevel->Text = tbLevel->Value.ToString();
 	}
-
 	private: System::Void trackBarR_ValueChanged(System::Object^ sender, System::EventArgs^ e) {
 		textBoxR->Text = trackBarR->Value.ToString();
 	}
-
 	private: System::Void chkReplayGain_CheckStateChanged(System::Object^ sender, System::EventArgs^ e) {
-		if (chkReplayGain->Checked == true) {
-			chkReplayGainAlbum->Enabled = true;
-		}
-		else {
-			chkReplayGainAlbum->Checked = false;
-			chkReplayGainAlbum->Enabled = false;
-		}
-
+		bool enabled = chkReplayGain->Checked;
+		chkReplayGainAlbum->Enabled = enabled;
+		chkReplayGainAlbum_CheckStateChanged(chkReplayGainAlbum, nullptr);
+	}
+	private: System::Void chkReplayGainAlbum_CheckStateChanged(System::Object^ sender, System::EventArgs^ e) {
+		bool enabled = chkReplayGain->Checked && chkReplayGainAlbum->Checked;
+		radioButtonReplayGainAlbum_By_List->Enabled = enabled;
+		radioButtonReplayGainAlbum_By_Folder->Enabled = enabled;
+		radioButtonReplayGainAlbum_By_Tags->Enabled = enabled;
 	}
 
 		   // ---------------------------------//
@@ -1372,41 +1637,72 @@ namespace FLACfrontend {
 		   // ---------------------------------//
 
 	private: System::Void btnSelectDirectory_Click(System::Object^ sender, System::EventArgs^ e) {
-		dlgOutputDirectory->ShowDialog();
-		if (!String::IsNullOrEmpty(dlgOutputDirectory->SelectedPath))
-			txtOutputDirectory->Text = dlgOutputDirectory->SelectedPath;
-	}
+		// Restore the last selected directory so the dialog opens where the user left off.
+		if (!String::IsNullOrEmpty(lastOutputDirectory) && Directory::Exists(lastOutputDirectory)) {
+			dlgOutputDirectory->SelectedPath = lastOutputDirectory;
+		}
+		else if (!String::IsNullOrEmpty(txtOutputDirectory->Text) &&
+			txtOutputDirectory->Text != "<< Same as input directory >>" &&
+			Directory::Exists(txtOutputDirectory->Text)) {
+			dlgOutputDirectory->SelectedPath = txtOutputDirectory->Text;
+		}
 
+		if (dlgOutputDirectory->ShowDialog() == ::DialogResult::OK &&
+			!String::IsNullOrEmpty(dlgOutputDirectory->SelectedPath)) {
+			txtOutputDirectory->Text = dlgOutputDirectory->SelectedPath;
+			lastOutputDirectory = dlgOutputDirectory->SelectedPath;
+			SaveSettings("settings.txt");
+		}
+	}
 	private: System::Void btnOutputDirSameAsInput_Click(System::Object^ sender, System::EventArgs^ e) {
 		txtOutputDirectory->Text = "<< Same as input directory >>";
 	}
 
-
-		   // ---------------------------//
+		   // ----------------------------//
 		   // --- Last row of buttons --- //
-		   // ---------------------------//
+		   // ----------------------------//
 
-	private: System::Void btnEncode_Click(System::Object^ sender, System::EventArgs^ e) {
-		String^ fileargs = "";
+	private: System::Void btnEncode_Click(System::Object^ sender, System::EventArgs^ e)
+	{
 		String^ command = "tools/flac.exe";
 		String^ args = "";
-		String^ fileTemp = "";
 		String^ ext = ".flac";
-		COORD c;
+		COORD c = { 80, 8000 };
 		int numberOfFiles = lstFiles->Items->Count;
-		int i;
+		const int MAX_CMD_LENGTH = 32500; // Real Windows CreateProcess limitation is 32767, but for safe or unexpected behavior it is set to 32500
+		bool isCustomOutputDir = (txtOutputDirectory->Text != "<< Same as input directory >>");
 
-		// Check whether possible
-		if (chkReplayGain->Checked == true && chkReplayGainAlbum->Checked == true && numberOfFiles > 50) {
-			MessageBox::Show("Adding Album ReplayGain for more than 50 files is not possible", "Too many files", MessageBoxButtons::OK, MessageBoxIcon::Error);
+		// Full paths to the tools (used to compute exact command-line lengths).
+		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
+		String^ metaflacExePath = Path::GetFullPath("tools/metaflac.exe");
+		int flacExePrefixLen = flacExePath->Length + 3;
+		int metaflacExePrefixLen = metaflacExePath->Length + 3;
+
+		// metaflac argument prefix - chosen once, reused for pre-flight and execution.
+		String^ metaArgsPrefix;
+		if (this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked == false) {
+			metaArgsPrefix = "--preserve-modtime --add-replay-gain ";
+		}
+		else {
+			metaArgsPrefix = "--add-replay-gain ";
+		}
+
+		// === Early exit checks ===
+		if (numberOfFiles == 0) {
 			return;
 		}
+
 		if (chkReplayGain->Checked == true && chkOggFlac->Checked == true) {
 			MessageBox::Show("Adding ReplayGain to OGG-FLAC files is currently not supported", "No ReplayGain with Ogg", MessageBoxButtons::OK, MessageBoxIcon::Error);
 			return;
 		}
 
-		// Retrieve settings and transform to command-line options
+		if (checkCuesheet->Checked == true && !String::IsNullOrEmpty(txtCuesheet->Text) && numberOfFiles > 1) {
+			MessageBox::Show("Cuesheet can only be embedded into a single file. Please keep one audio file in the list.", "Cuesheet requires single file", MessageBoxButtons::OK, MessageBoxIcon::Warning);
+			return;
+		}
+
+		// === Build command-line arguments ===
 		args += "-" + tbLevel->Value.ToString() + " ";
 		if (chkVerify->Checked == true) args += "-V ";
 		if (checkBoxOptionE->Checked == true) args += "-e ";
@@ -1415,353 +1711,864 @@ namespace FLACfrontend {
 		if (checkBoxOverwrite->Checked == true) args += "-f ";
 		if (checkBoxOptionMT->Checked == true) args += "-j" + textBoxMT->Text + " ";
 		if (checkBoxOptionR->Checked == true) args += "-r" + textBoxR->Text + " ";
-//		if (checkBoxExactRice->Checked == true) args += "--exact-rice ";
-//		if (checkBoxRiceParameterSearch->Checked == true) args += "--rice-parameter-search ";
-		if (checkBoxAddPrefix->Checked == true) args += "--output-prefix=" + textBoxPrefixUser->Text + " ";
+		if (checkBoxAddPrefix->Checked == true && !isCustomOutputDir) args += "--output-prefix=" + textBoxPrefixUser->Text + " ";
 		if (chkDeleteInput->Checked == true) args += "--delete-input-file ";
 		if (chkKeepForeign->Checked == true) args += "--keep-foreign-metadata ";
 		if (chkOggFlac->Checked == true) { args += "--ogg "; ext = ".oga"; }
 		if (chkIgnoreChunkSize->Checked == true) args += "--ignore-chunk-sizes ";
-		if (chkReplayGain->Checked == true && chkReplayGainAlbum->Checked == false) args += "--replay-gain ";
 		if (checkCuesheet->Checked == true && !String::IsNullOrEmpty(txtCuesheet->Text)) args += "--cuesheet \"" + txtCuesheet->Text + "\" ";
 		if (this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked == true) args += "--no-preserve-modtime ";
-//		if (this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked == true) args += "--ignore-read-only ";
-//		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(txtCommandLine->Text)) args += txtCommandLine->Text + " ";
 		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(comboBoxCommandLine->Text)) args += comboBoxCommandLine->Text + " ";
 
-		// Get console ready and populate process
-		FreeConsole();
-		AllocConsole();
-		c.X = 80; c.Y = 8000;
-		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
-		Process^ p = gcnew Process();
-		p->StartInfo->FileName = command;
-		p->StartInfo->UseShellExecute = false;
+		bool needReplayGain = chkReplayGain->Checked;
+		bool needAlbumGain = needReplayGain && chkReplayGainAlbum->Checked;
+		bool useListGrouping = needAlbumGain && radioButtonReplayGainAlbum_By_List->Checked;
+		bool useFolderGrouping = needAlbumGain && radioButtonReplayGainAlbum_By_Folder->Checked;
+		bool useTagGrouping = needAlbumGain && radioButtonReplayGainAlbum_By_Tags->Checked;
 
-		if (txtOutputDirectory->Text != "<< Same as input directory >>") {
-			// Process each file separately if output directory is specified
-			for (i = 0; i < numberOfFiles; i++) {
-				fileTemp = "" + lstFiles->Items[i];
-				fileTemp = txtOutputDirectory->Text + "\\" + fileTemp->Substring(fileTemp->LastIndexOf("\\"));
-				fileTemp = fileTemp->Substring(0, fileTemp->LastIndexOf(".")) + ext;
-				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + lstFiles->Items[i] + "\"";
-				p->Start();
- 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-				p->WaitForExit();
+		// Validate Album Gain grouping mode selection
+		if (needAlbumGain) {
+			int selectedModes = 0;
+			if (useListGrouping) selectedModes++;
+			if (useFolderGrouping) selectedModes++;
+			if (useTagGrouping) selectedModes++;
+
+			if (selectedModes == 0) {
+				MessageBox::Show(
+					"Album ReplayGain is enabled, but no grouping mode is selected.\r\n"
+					"Please choose Folder, Tag, or List.",
+					"No Album Gain grouping mode",
+					MessageBoxButtons::OK,
+					MessageBoxIcon::Warning);
+				return;
+			}
+
+			if (selectedModes > 1) {
+				MessageBox::Show(
+					"More than one Album ReplayGain grouping mode is selected.\r\n"
+					"Please choose exactly one mode.",
+					"Invalid Album Gain grouping mode",
+					MessageBoxButtons::OK,
+					MessageBoxIcon::Warning);
+				return;
 			}
 		}
-		else if (chkReplayGain->Checked == true && chkReplayGainAlbum->Checked == false) {
-			// Process files in batches of 50 if output directory is same as input
-			// and (not-album) ReplayGain processing is required
-			for (i = 0; i < numberOfFiles; i++) {
-				if (i % 50 == 49) {
-					p->StartInfo->Arguments = args + fileargs;
-					p->Start();
- 					try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-					p->WaitForExit();
-					fileargs = "";
-				}
-				fileargs += "\"" + lstFiles->Items[i] + "\" ";
+
+		// Collect files
+		List<String^>^ fileList = gcnew List<String^>();
+		Dictionary<String^, bool>^ seenFiles = gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
+		for each (String ^ filePath in lstFiles->Items) {
+			// Deduplicate
+			if (seenFiles->ContainsKey(filePath)) {
+				continue;
 			}
-			// Run remainder
-			p->StartInfo->Arguments = args + fileargs;
-			p->Start();
- 			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-			p->WaitForExit();
+			seenFiles->Add(filePath, true);
+			fileList->Add(filePath);
+		}
+
+		// Check if we have any files
+		if (fileList->Count == 0) {
+			MessageBox::Show(
+				"No files in the list to process.",
+				"No files",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Information
+			);
+			return;
+		}
+
+		// Apply the parallel tag reading preference for tag grouping and preview.
+		TagReader::UseParallelTagReading = this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked;
+
+		// Group files (only needed when Album Gain is requested)
+		Dictionary<String^, List<String^>^>^ albumGroups =
+			gcnew Dictionary<String^, List<String^>^>();
+
+		// Grouping result (used both for the actual grouping and for the preview report).
+		AlbumGroupingResult^ grouping = nullptr;
+
+		if (needAlbumGain)
+		{
+			if (useListGrouping) {
+				grouping = TagReader::GroupByList(fileList);
+			}
+			else if (useFolderGrouping) {
+				grouping = TagReader::GroupByFolder(fileList);
+			}
+			else if (useTagGrouping) {
+				grouping = TagReader::GroupByTags(fileList);
+			}
+			albumGroups = grouping->Groups;
 		}
 		else {
-			// Process files in batches of 50 if output directory is same as input
-			// and ReplayGain processing is not required or Album gain has to be calculated separately
-			for (i = 0; i < numberOfFiles; i++) {
-				if (i % 50 == 49) {
-					p->StartInfo->Arguments = args + fileargs;
-					p->Start();
- 					try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-					p->WaitForExit();
-					fileargs = "";
-				}
-				fileargs += "\"" + lstFiles->Items[i] + "\" ";
-			}
-			// Run remainder
-			p->StartInfo->Arguments = args + fileargs;
-			p->Start();
- 			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-			p->WaitForExit();
+			// NO ALBUM GAIN: Just one big batch for processing efficiency
+			albumGroups["<Batch>"] = fileList;
 		}
 
-		// Add ReplayGain tags if album-tags have to be added
-		if (chkReplayGain->Checked == true && chkReplayGainAlbum->Checked == true) {
-			fileargs = "";
-			Console::WriteLine("");
-			Console::WriteLine("Now adding ReplayGain, this can take a while... ");
-			p->StartInfo->FileName = "tools/metaflac.exe";
-			args = "--add-replay-gain ";
-			for (i = 0; i < numberOfFiles; i++) {
-				if (txtOutputDirectory->Text != "<< Same as input directory >>") {
-					fileTemp = "" + lstFiles->Items[i];
-					fileTemp = txtOutputDirectory->Text + "\\" + fileTemp->Substring(fileTemp->LastIndexOf("\\"));
-					fileTemp = fileTemp->Substring(0, fileTemp->LastIndexOf(".")) + ext;
-					fileargs += "\"" + fileTemp + "\" ";
+		// Build output paths with conflict detection
+		Dictionary<String^, String^>^ outputPaths =
+			gcnew Dictionary<String^, String^>();
+		Dictionary<String^, List<String^>^>^ pathConflicts =
+			gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
+
+		for each (String ^ filePath in fileList) {
+			String^ outputPath;
+			if (isCustomOutputDir) {
+				String^ fileName = Path::GetFileName(filePath);
+				outputPath = Path::Combine(txtOutputDirectory->Text, Path::ChangeExtension(fileName, ext));
+			}
+			else {
+				outputPath = Path::ChangeExtension(filePath, ext);
+			}
+
+			outputPaths[filePath] = outputPath;
+
+			if (!pathConflicts->ContainsKey(outputPath))
+				pathConflicts->Add(outputPath, gcnew List<String^>());
+			pathConflicts[outputPath]->Add(filePath);
+		}
+
+		bool hasConflicts = false;
+		System::Text::StringBuilder^ conflictList = gcnew System::Text::StringBuilder();
+		for each (KeyValuePair<String^, List<String^>^> entry in pathConflicts) {
+			if (entry.Value->Count > 1) {
+				hasConflicts = true;
+				conflictList->AppendFormat("  {0}\r\n", entry.Key);
+				for each (String ^ f in entry.Value) {
+					conflictList->AppendFormat("    <- {0}\r\n", f);
+				}
+			}
+		}
+
+		bool skipAlbumGain = false;
+		if (hasConflicts && isCustomOutputDir && needAlbumGain) {
+			System::Windows::Forms::DialogResult result = MessageBox::Show(
+				"File name conflicts detected in the output directory:\r\n\r\n" +
+				conflictList->ToString() +
+				"\r\nFiles from different albums would overwrite each other.\r\n"
+				"Album ReplayGain cannot be calculated correctly for overwritten files.\r\n\r\n"
+				"Click YES to continue WITHOUT Album Gain (Track Gain only).\r\n"
+				"Click NO to cancel the operation and fix the conflicts manually.",
+				"File name conflicts detected",
+				MessageBoxButtons::YesNo,
+				MessageBoxIcon::Warning);
+
+			if (result == System::Windows::Forms::DialogResult::No) {
+				return;
+			}
+			else {
+				skipAlbumGain = true;
+				needAlbumGain = false;
+			}
+		}
+
+		// === STEP 5: Pre-flight check for each group ===
+		List<String^>^ skippedAlbumGainGroups = gcnew List<String^>();
+		Dictionary<String^, bool>^ flacHandlesAlbumGain = gcnew Dictionary<String^, bool>();
+
+		if (needAlbumGain) {
+			System::Text::StringBuilder^ groupList = gcnew System::Text::StringBuilder();
+			bool anyTooLong = false;
+			const int REPLAY_GAIN_FLAG_LEN = 14;
+
+			for each (KeyValuePair<String^, List<String^>^> group in albumGroups) {
+				int flacLen = flacExePrefixLen + args->Length + REPLAY_GAIN_FLAG_LEN;
+				for each (String ^ filePath in group.Value) flacLen += filePath->Length + 3;
+
+				int metaLen = metaflacExePrefixLen + metaArgsPrefix->Length;
+				for each (String ^ filePath in group.Value) metaLen += outputPaths[filePath]->Length + 3;
+
+				if (!isCustomOutputDir && flacLen <= MAX_CMD_LENGTH) {
+					flacHandlesAlbumGain[group.Key] = true;
+				}
+				else if (metaLen <= MAX_CMD_LENGTH) {
+					flacHandlesAlbumGain[group.Key] = false;
 				}
 				else {
-					fileTemp = "" + lstFiles->Items[i];
-					fileTemp = fileTemp->Substring(0, fileTemp->LastIndexOf(".")) + ext;
-					fileargs += "\"" + fileTemp + "\" ";
+					anyTooLong = true;
+					flacHandlesAlbumGain[group.Key] = false;
+					skippedAlbumGainGroups->Add(group.Key);
+					groupList->Append("  ");
+					groupList->Append(group.Key);
+					groupList->Append("  (");
+					groupList->Append(group.Value->Count.ToString());
+					groupList->Append(" files)\r\n");
+					groupList->Append("    flac command line:     ~");
+					groupList->Append(flacLen.ToString());
+					groupList->Append(" characters\r\n");
+					groupList->Append("    metaflac command line: ~");
+					groupList->Append(metaLen.ToString());
+					groupList->Append(" characters\r\n");
 				}
 			}
-			p->StartInfo->Arguments = args + fileargs;
-			p->Start();
- 			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-			p->WaitForExit();
+
+			if (anyTooLong) {
+				System::Windows::Forms::DialogResult result = MessageBox::Show(
+					"Album ReplayGain cannot be calculated for the following groups:\r\n\r\n" +
+					groupList->ToString() +
+					"\r\nBoth flac and metaflac command lines exceed the Windows command-line limit.\r\n\r\n" +
+					"All files of an album must be passed in a single command for Album Gain.\r\n" +
+					"Neither flac.exe nor metaflac.exe can do this within the Windows limit.\r\n\r\n" +
+					"Click YES to continue WITHOUT ReplayGain for these groups.\r\n" +
+					"Click NO to cancel the entire operation.",
+					"Album ReplayGain impossible",
+					MessageBoxButtons::YesNo,
+					MessageBoxIcon::Warning);
+				if (result == System::Windows::Forms::DialogResult::No) return;
+			}
 		}
 
-		// Add pause to let console window stay
-		p->StartInfo->FileName = "cmd";
-		p->StartInfo->Arguments = "/c PAUSE";
-		p->Start();
-		p->WaitForExit();
+		// Preview before encode (Tag mode only)
+		if (useTagGrouping && grouping != nullptr && this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked) {
+			// TAG report
+			String^ previewTagsOutputText = TagReader::BuildTagReport(fileList);
+
+			// ALBUM GROUPING report
+			String^ previewOutputText = TagReader::BuildReport(grouping, true);
+
+			// Show the combined TagViewer
+			TagViewer^ preview = gcnew TagViewer();
+			preview->SetText(previewTagsOutputText);
+			preview->SetAlbumGroupsText(previewOutputText);
+			preview->ApplyMode(TagViewer::ViewerMode::PreviewBeforeEncode, TagViewer::InitialTab::AlbumGroups, "Preview before encode");
+			preview->StartPosition = FormStartPosition::CenterParent;
+			System::Windows::Forms::DialogResult previewResult = preview->ShowDialog(this);
+			if (previewResult != System::Windows::Forms::DialogResult::OK) {
+				// User cancelled - abort the whole encode.
+				return;
+			}
+		}
+
+		// === STEP 6: Get console ready ===
+		FreeConsole();
+		AllocConsole();
+		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
+		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
+		standardOutput->AutoFlush = true;
+		System::Console::SetOut(standardOutput);
+		System::Console::SetError(standardOutput);
+
+		// === STEP 7: Process each album group ===
+		for each (KeyValuePair<String^, List<String^>^> group in albumGroups) {
+			List<String^>^ files = group.Value;
+			List<String^>^ encodedFiles = gcnew List<String^>();
+			bool batchFailed = false;
+
+			if (isCustomOutputDir) {
+				// Custom output directory - encode each file separately with -o
+				for each (String ^ filePath in files) {
+					String^ outputPath = outputPaths[filePath];
+					Process^ p = gcnew Process();
+					p->StartInfo->FileName = command;
+					// Explicitly add --replay-gain if Track Gain is requested
+					String^ fileArgs = args;
+					if (needReplayGain) {
+						fileArgs += "--replay-gain ";
+					}
+					p->StartInfo->Arguments = fileArgs + "-o \"" + outputPath + "\" \"" + filePath + "\"";
+					p->StartInfo->UseShellExecute = false;
+					p->Start();
+					try { p->PriorityClass = GetSelectedPriority(); }
+					catch (Exception^) {}
+					p->WaitForExit();
+					if (p->ExitCode == 0) encodedFiles->Add(outputPath);
+					else batchFailed = true;
+					delete p;
+				}
+			}
+			else if (needAlbumGain && flacHandlesAlbumGain->ContainsKey(group.Key) && flacHandlesAlbumGain[group.Key]) {
+				// Strategy A: flac handles Track+Album Gain in a single call
+				String^ groupArgs = args + "--replay-gain ";
+				String^ fileListStr = "";
+				for each (String ^ filePath in files) fileListStr += "\"" + filePath + "\" ";
+				Process^ p = gcnew Process();
+				p->StartInfo->FileName = command;
+				p->StartInfo->Arguments = groupArgs + fileListStr;
+				p->StartInfo->UseShellExecute = false;
+				p->Start();
+				try { p->PriorityClass = GetSelectedPriority(); }
+				catch (Exception^) {}
+				p->WaitForExit();
+				if (p->ExitCode == 0) {
+					for each (String ^ filePath in files) encodedFiles->Add(outputPaths[filePath]);
+				}
+				else batchFailed = true;
+				delete p;
+			}
+			else if (needReplayGain && !needAlbumGain) {
+				// Track Gain only - encode one by one
+				for each (String ^ filePath in files) {
+					Process^ p = gcnew Process();
+					p->StartInfo->FileName = command;
+					// Explicitly add --replay-gain here
+					p->StartInfo->Arguments = args + "--replay-gain \"" + filePath + "\"";
+					p->StartInfo->UseShellExecute = false;
+					p->Start();
+					try { p->PriorityClass = GetSelectedPriority(); }
+					catch (Exception^) {}
+					p->WaitForExit();
+					if (p->ExitCode == 0) encodedFiles->Add(outputPaths[filePath]);
+					delete p;
+				}
+			}
+			else {
+				// Strategy B: batch encoding + metaflac for Album Gain (or no RG at all)
+				String^ currentBatchArgs = args;
+				for each (String ^ filePath in files) {
+					String^ fileArg = "\"" + filePath + "\" ";
+					if (flacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
+						Process^ p = gcnew Process();
+						p->StartInfo->FileName = command;
+						p->StartInfo->Arguments = currentBatchArgs;
+						p->StartInfo->UseShellExecute = false;
+						p->Start();
+						try { p->PriorityClass = GetSelectedPriority(); }
+						catch (Exception^) {}
+						p->WaitForExit();
+						if (p->ExitCode != 0) batchFailed = true;
+						delete p;
+						currentBatchArgs = args;
+					}
+					currentBatchArgs += fileArg;
+				}
+				if (currentBatchArgs != args) {
+					Process^ p = gcnew Process();
+					p->StartInfo->FileName = command;
+					p->StartInfo->Arguments = currentBatchArgs;
+					p->StartInfo->UseShellExecute = false;
+					p->Start();
+					try { p->PriorityClass = GetSelectedPriority(); }
+					catch (Exception^) {}
+					p->WaitForExit();
+					if (p->ExitCode != 0) batchFailed = true;
+					delete p;
+				}
+				for each (String ^ filePath in files) encodedFiles->Add(outputPaths[filePath]);
+			}
+
+			// === STEP 8: Apply Album Gain for this group if required ===
+			if (needAlbumGain && encodedFiles->Count > 0) {
+				if (skippedAlbumGainGroups->Contains(group.Key)) {
+					Console::WriteLine("");
+					Console::WriteLine("Skipping ReplayGain for group (per user choice): " + group.Key);
+					continue;
+				}
+				if (flacHandlesAlbumGain->ContainsKey(group.Key) && flacHandlesAlbumGain[group.Key]) {
+					Console::WriteLine("");
+					Console::WriteLine("Album ReplayGain was added by flac.exe for group: " + group.Key);
+					continue;
+				}
+				if (batchFailed) {
+					Console::WriteLine("");
+					Console::WriteLine("WARNING: One or more files failed to encode in group: " + group.Key);
+					Console::WriteLine("Album Gain will NOT be calculated (would be incorrect for incomplete album).");
+					Console::WriteLine("");
+					continue;
+				}
+
+				Console::WriteLine("");
+				Console::WriteLine("Now adding Album ReplayGain via metaflac for group: " + group.Key);
+				String^ metaFileArgs = metaArgsPrefix;
+				for each (String ^ flacPath in encodedFiles) metaFileArgs += "\"" + flacPath + "\" ";
+				Process^ pMeta = gcnew Process();
+				pMeta->StartInfo->FileName = "tools/metaflac.exe";
+				pMeta->StartInfo->Arguments = metaFileArgs;
+				pMeta->StartInfo->UseShellExecute = false;
+				pMeta->Start();
+				try { pMeta->PriorityClass = GetSelectedPriority(); }
+				catch (Exception^) {}
+				pMeta->WaitForExit();
+				delete pMeta;
+			}
+		}
+
+		// === STEP 9: Add pause to let console window stay ===
+		Process^ pPause = gcnew Process();
+		pPause->StartInfo->FileName = "cmd";
+		pPause->StartInfo->Arguments = "/c PAUSE";
+		pPause->StartInfo->UseShellExecute = false;
+		pPause->Start();
+		pPause->WaitForExit();
+		delete pPause;
 		FreeConsole();
 	}
-
 	private: System::Void btnDecode_Click(System::Object^ sender, System::EventArgs^ e) {
-		String^ fileargs = "";
 		String^ command = "tools/flac.exe";
 		String^ args = "-d ";
-		String^ fileTemp = "";
-		COORD c;
-//		int numberOfFiles = lstFiles->Items->Count;
-		int i;
+		String^ ext = ".wav";
+		COORD c = { 80, 8000 };
+		int numberOfFiles = lstFiles->Items->Count;
+		const int MAX_CMD_LENGTH = 32500; // Real Windows CreateProcess limitation is 32767, but for safe or unexpected behavior it is set to 32500
+		bool isCustomOutputDir = (txtOutputDirectory->Text != "<< Same as input directory >>");
 
-		// Retrieve settings
+		// Full paths to the tools (used to compute exact command-line lengths).
+		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
+		int flacExePrefixLen = flacExePath->Length + 3;
+
+		// 1. Early exit checks
+		if (numberOfFiles == 0) {
+			return;
+		}
+
+		// 2. Retrieve settings and transform to command-line options
 		if (chkDeleteInput->Checked == true) args += "--delete-input-file ";
 		if (chkKeepForeign->Checked == true) args += "--keep-foreign-metadata ";
 		if (chkOggFlac->Checked == true) args += "--ogg ";
 		if (chkDecodeThroughErrors->Checked == true) args += "-F ";
-
 		if (checkBoxOverwrite->Checked == true) args += "-f ";
 		if (this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked == true) args += "--no-preserve-modtime ";
-//		if (this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked == true) args += "--ignore-read-only ";
-//		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(txtCommandLine->Text)) args += txtCommandLine->Text + " ";
+		//if (this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked == true) args += "--ignore-read-only ";
 		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(comboBoxCommandLine->Text)) args += comboBoxCommandLine->Text + " ";
 
-		// Filter out .wav files (case-insensitive)
-		List<String^>^ nonWavFiles = gcnew List<String^>();
-		for (int idx = 0; idx < lstFiles->Items->Count; idx++) {
-			String^ fileName = lstFiles->Items[idx]->ToString();
-			String^ ext = Path::GetExtension(fileName);
-			if (!String::Equals(ext, ".wav", StringComparison::OrdinalIgnoreCase)) {
-				nonWavFiles->Add(fileName);
+		// 3. Filter out WAV files (case-insensitive): they cannot be decoded.
+		//    Everything else (FLAC, OGG-FLAC, ...) is a valid decode input.
+		//    We also verify the file exists to prevent flac.exe from failing
+		//    or exhibiting unexpected behavior (like deleting output) on missing inputs.
+		System::Collections::Generic::List<String^>^ decodeFiles =
+			gcnew System::Collections::Generic::List<String^>();
+		for each (String ^ filePath in lstFiles->Items) {
+			String^ fileExt = TagReader::GetExtensionSafe(filePath);
+			if (fileExt != ".wav" && TagReader::FileExistsSafe(filePath)) {
+				decodeFiles->Add(filePath);
 			}
 		}
 
-		// If no files remain after filtering, show message and exit immediately
-		if (nonWavFiles->Count == 0) {
-			MessageBox::Show("No files to decode (WAV files cannot be decoded).", "Nothing to decode", MessageBoxButtons::OK, MessageBoxIcon::Information);
+		if (decodeFiles->Count == 0) {
+			MessageBox::Show("No files to decode (WAV files cannot be decoded, or files are missing).", "Nothing to decode", MessageBoxButtons::OK, MessageBoxIcon::Information);
 			return;
 		}
 
-		// Get console ready and populate process
+		// 3.5. Precompute output paths for every input file.
+		//      Used both for the -o invocation and for nothing else (decode has no metaflac step).
+		System::Collections::Generic::Dictionary<String^, String^>^ outputPaths =
+			gcnew System::Collections::Generic::Dictionary<String^, String^>();
+		for each (String ^ filePath in decodeFiles) {
+			String^ outputPath;
+			if (isCustomOutputDir) {
+				String^ fileName = Path::GetFileName(filePath);
+				outputPath = Path::Combine(txtOutputDirectory->Text, Path::ChangeExtension(fileName, ext));
+			}
+			else {
+				outputPath = Path::ChangeExtension(filePath, ext);
+			}
+			outputPaths[filePath] = outputPath;
+		}
+
+		// 4. Get console ready
 		FreeConsole();
 		AllocConsole();
-		c.X = 80; c.Y = 8000;
 		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
-		Process^ p = gcnew Process();
-		p->StartInfo->FileName = command;
-		p->StartInfo->UseShellExecute = false;
+		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
+		standardOutput->AutoFlush = true;
+		System::Console::SetOut(standardOutput);
+		System::Console::SetError(standardOutput);
 
-		int numberOfFiles = nonWavFiles->Count;
-
-		if (txtOutputDirectory->Text != "<< Same as input directory >>") {
-			// Process each file separately if output directory is specified
-			for (i = 0; i < numberOfFiles; i++) {
-//				fileTemp = "" + lstFiles->Items[i];
-				fileTemp = "" + nonWavFiles[i];
-				fileTemp = txtOutputDirectory->Text + "\\" + fileTemp->Substring(fileTemp->LastIndexOf("\\"));
-				fileTemp = fileTemp->Substring(0, fileTemp->LastIndexOf(".")) + ".wav";
-//				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + lstFiles->Items[i] + "\"";
-				p->StartInfo->Arguments = args + "-o " + "\"" + fileTemp + "\" \"" + nonWavFiles[i] + "\"";
+		// 5. Decode
+		if (isCustomOutputDir) {
+			// Case: Output directory specified. Decode one by one with -o.
+			for each (String ^ filePath in decodeFiles) {
+				String^ outputPath = outputPaths[filePath];
+				Process^ p = gcnew Process();
+				p->StartInfo->FileName = command;
+				p->StartInfo->Arguments = args + "-o \"" + outputPath + "\" \"" + filePath + "\"";
+				p->StartInfo->UseShellExecute = false;
 				p->Start();
- 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
+				try { p->PriorityClass = GetSelectedPriority(); }
+				catch (Exception^) {}
 				p->WaitForExit();
+				delete p;
 			}
 		}
 		else {
-			// Process in batches of 50 if file is processed in same directory
-			for (i = 0; i < numberOfFiles; i++) {
-				if (i % 50 == 49) {
-					p->StartInfo->Arguments = args + fileargs;
+			// Case: Output directory is same as input. Decode in dynamic batches
+			// based on the command-line length limit.
+			String^ currentBatchArgs = args;
+			for each (String ^ filePath in decodeFiles) {
+				String^ fileArg = "\"" + filePath + "\" ";
+				if (flacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
+					Process^ p = gcnew Process();
+					p->StartInfo->FileName = command;
+					p->StartInfo->Arguments = currentBatchArgs;
+					p->StartInfo->UseShellExecute = false;
 					p->Start();
- 					try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
+					try { p->PriorityClass = GetSelectedPriority(); }
+					catch (Exception^) {}
 					p->WaitForExit();
-					fileargs = "";
+					delete p;
+					currentBatchArgs = args;
 				}
-//				fileargs += "\"" + lstFiles->Items[i] + "\" ";
-				fileargs += "\"" + nonWavFiles[i] + "\" ";
+				currentBatchArgs += fileArg;
 			}
-			// Run remainder
-			p->StartInfo->Arguments = args + fileargs;
-			p->Start();
-			try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-			p->WaitForExit();
+			// Run remainder of the batch
+			if (currentBatchArgs != args) {
+				Process^ p = gcnew Process();
+				p->StartInfo->FileName = command;
+				p->StartInfo->Arguments = currentBatchArgs;
+				p->StartInfo->UseShellExecute = false;
+				p->Start();
+				try { p->PriorityClass = GetSelectedPriority(); }
+				catch (Exception^) {}
+				p->WaitForExit();
+				delete p;
+			}
 		}
 
-		// Add pause to let console window stay
-		p->StartInfo->FileName = "cmd";
-		p->StartInfo->Arguments = "/c PAUSE";
-		p->Start();
-		p->WaitForExit();
+		// 6. Add pause to let console window stay
+		Process^ pPause = gcnew Process();
+		pPause->StartInfo->FileName = "cmd";
+		pPause->StartInfo->Arguments = "/c PAUSE";
+		pPause->StartInfo->UseShellExecute = false;
+		pPause->Start();
+		pPause->WaitForExit();
+		delete pPause;
+
 		FreeConsole();
 	}
-
 	private: System::Void btnTest_Click(System::Object^ sender, System::EventArgs^ e) {
-		// Let's first create some kind of BAT-file
-		String^ fileargs = "";
 		String^ command = "tools/flac.exe";
 		String^ args = "-t ";
-		COORD c;
+		COORD c = { 80, 8000 };
 		int numberOfFiles = lstFiles->Items->Count;
-		int i;
+		const int MAX_CMD_LENGTH = 32500;
 
-		if (chkDecodeThroughErrors->Checked == true)	args += "-F ";
+		// Full paths to the tools (used to compute exact command-line lengths).
+		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
+		int flacExePrefixLen = flacExePath->Length + 3;
 
-		// Get console ready and populate process
-		FreeConsole();
-		AllocConsole();
-		c.X = 80; c.Y = 8000;
-		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
-		Process^ p = gcnew Process();
-		p->StartInfo->FileName = command;
-		p->StartInfo->UseShellExecute = false;
-
-
-		// Process in batches of 50
-		for (i = 0; i < numberOfFiles; i++) {
-			if (i % 50 == 49) {
-				p->StartInfo->Arguments = args + fileargs;
-				p->Start();
- 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-				p->WaitForExit();
-				fileargs = "";
-			}
-			fileargs += "\"" + lstFiles->Items[i] + "\" ";
+		// 1. Early exit checks
+		if (numberOfFiles == 0) {
+			return;
 		}
 
-		// Run remainder
-		p->StartInfo->Arguments = args + fileargs;
-		p->Start();
- 		try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-		p->WaitForExit();
+		// 2. Retrieve settings and transform to command-line options
+		if (chkDecodeThroughErrors->Checked == true) args += "-F ";
 
-		// Add pause to let console window stay
-		p->StartInfo->FileName = "cmd";
-		p->StartInfo->Arguments = "/c PAUSE";
-		p->Start();
-		p->WaitForExit();
+		// 3. Get console ready
 		FreeConsole();
+		AllocConsole();
+		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
 
+		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
+		standardOutput->AutoFlush = true;
+		System::Console::SetOut(standardOutput);
+		System::Console::SetError(standardOutput);
+
+		// 4. Test files in dynamic batches based on the command-line length limit.
+		String^ currentBatchArgs = args;
+
+		for each (String ^ filePath in lstFiles->Items) {
+			String^ fileArg = "\"" + filePath + "\" ";
+
+			if (flacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
+				Process^ p = gcnew Process();
+				p->StartInfo->FileName = command;
+				p->StartInfo->Arguments = currentBatchArgs;
+				p->StartInfo->UseShellExecute = false;
+				p->Start();
+				try { p->PriorityClass = GetSelectedPriority(); }
+				catch (Exception^) {}
+				p->WaitForExit();
+				delete p;
+				currentBatchArgs = args;
+			}
+			currentBatchArgs += fileArg;
+		}
+
+		// Run remainder of the batch
+		if (currentBatchArgs != args) {
+			Process^ p = gcnew Process();
+			p->StartInfo->FileName = command;
+			p->StartInfo->Arguments = currentBatchArgs;
+			p->StartInfo->UseShellExecute = false;
+			p->Start();
+			try { p->PriorityClass = GetSelectedPriority(); }
+			catch (Exception^) {}
+			p->WaitForExit();
+			delete p;
+		}
+
+		// 5. Add pause to let console window stay
+		Process^ pPause = gcnew Process();
+		pPause->StartInfo->FileName = "cmd";
+		pPause->StartInfo->Arguments = "/c PAUSE";
+		pPause->StartInfo->UseShellExecute = false;
+		pPause->Start();
+		pPause->WaitForExit();
+		delete pPause;
+
+		FreeConsole();
 	}
-
 	private: System::Void btnFingerprint_Click(System::Object^ sender, System::EventArgs^ e) {
-		// Let's first create some kind of BAT-file
-		String^ fileargs = "";
 		String^ command = "tools/metaflac.exe";
 		String^ args = "--show-md5sum ";
-		COORD c;
+		COORD c = { 80, 8000 };
 		int numberOfFiles = lstFiles->Items->Count;
-		int i;
+		const int MAX_CMD_LENGTH = 32500;
 
-		// Get console ready and populate process
-		FreeConsole();
-		AllocConsole();
-		c.X = 80; c.Y = 8000;
-		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
-		Process^ p = gcnew Process();
-		p->StartInfo->FileName = command;
-		p->StartInfo->UseShellExecute = false;
+		// Full paths to the tools (used to compute exact command-line lengths).
+		String^ metaflacExePath = Path::GetFullPath("tools/metaflac.exe");
+		int metaflacExePrefixLen = metaflacExePath->Length + 3;
 
-		// Process files in batches of 50
-		for (i = 0; i < numberOfFiles; i++) {
-			if (i % 50 == 49) {
-				p->StartInfo->Arguments = args + fileargs;
-				p->Start();
- 				try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-				p->WaitForExit();
-				fileargs = "";
-			}
-			fileargs += "\"" + lstFiles->Items[i] + "\" ";
+		// 1. Early exit checks
+		if (numberOfFiles == 0) {
+			return;
 		}
 
-		// Run remainder
-		p->StartInfo->Arguments = args + fileargs;
-		p->Start();
- 		try { p->PriorityClass = GetSelectedPriority(); } catch (Exception^) {}
-		p->WaitForExit();
+		// 2. Get console ready
+		FreeConsole();
+		AllocConsole();
+		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
 
-		// Add pause to let console window stay
-		p->StartInfo->FileName = "cmd";
-		p->StartInfo->Arguments = "/c PAUSE";
-		p->Start();
-		p->WaitForExit();
+		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
+		standardOutput->AutoFlush = true;
+		System::Console::SetOut(standardOutput);
+		System::Console::SetError(standardOutput);
+
+		// 3. Show MD5 sums in dynamic batches based on the command-line length limit.
+		String^ currentBatchArgs = args;
+
+		for each (String ^ filePath in lstFiles->Items) {
+			String^ fileArg = "\"" + filePath + "\" ";
+
+			if (metaflacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
+				Process^ p = gcnew Process();
+				p->StartInfo->FileName = command;
+				p->StartInfo->Arguments = currentBatchArgs;
+				p->StartInfo->UseShellExecute = false;
+				p->Start();
+				try { p->PriorityClass = GetSelectedPriority(); }
+				catch (Exception^) {}
+				p->WaitForExit();
+				delete p;
+				currentBatchArgs = args;
+			}
+			currentBatchArgs += fileArg;
+		}
+
+		// Run remainder of the batch
+		if (currentBatchArgs != args) {
+			Process^ p = gcnew Process();
+			p->StartInfo->FileName = command;
+			p->StartInfo->Arguments = currentBatchArgs;
+			p->StartInfo->UseShellExecute = false;
+			p->Start();
+			try { p->PriorityClass = GetSelectedPriority(); }
+			catch (Exception^) {}
+			p->WaitForExit();
+			delete p;
+		}
+
+		// 4. Add pause to let console window stay
+		Process^ pPause = gcnew Process();
+		pPause->StartInfo->FileName = "cmd";
+		pPause->StartInfo->Arguments = "/c PAUSE";
+		pPause->StartInfo->UseShellExecute = false;
+		pPause->Start();
+		pPause->WaitForExit();
+		delete pPause;
+
 		FreeConsole();
 	}
-
 	private: System::Void btnExit_Click(System::Object^ sender, System::EventArgs^ e) {
 		this->Close();
 	}
 
-		   // ---------------------------//
+		   // ----------------------------//
 		   // --- Drag and drop stuff --- //
-		   // ---------------------------//
+		   // ----------------------------//
 
 	private: System::Void lstFiles_DragEnter(System::Object^ sender, System::Windows::Forms::DragEventArgs^ e) {
-		// Show user that dragdrop is possible
-		if (e->Data->GetDataPresent(DataFormats::FileDrop))
+		// Show user that dragdrop is possible.
+		// Accept the drop when the shell offers either plain file paths (CF_HDROP)
+		// or shell item id lists (CFSTR_SHELLIDLIST). On Windows XP the shell may
+		// fail to render CF_HDROP when the full path exceeds MAX_PATH (260 chars),
+		// while the PIDL-based format is still offered and is not length-limited.
+		if (e->Data->GetDataPresent(DataFormats::FileDrop) ||
+			e->Data->GetDataPresent("Shell IDList Array"))
 			e->Effect = DragDropEffects::Link;
 		else
 			e->Effect = DragDropEffects::None;
 	}
 	private: System::Void lstFiles_DragDrop(System::Object^ sender, System::Windows::Forms::DragEventArgs^ e) {
-		// Get filedrop into array of strings
-		array<String^>^ FileDropList = (array<String^>^)e->Data->GetData(DataFormats::FileDrop);
-		String^ extension = "";
-		String^ FileDropDirItem = "";
-		String^ FileDropItem = "";
+		// Primary source: CF_HDROP (plain file paths).
+		array<String^>^ FileDropList = nullptr;
+		if (e->Data->GetDataPresent(DataFormats::FileDrop)) {
+			FileDropList = dynamic_cast<array<String^>^>(e->Data->GetData(DataFormats::FileDrop));
+		}
+		// Fallback: on Windows XP the shell fails to render CF_HDROP when the full
+		// path exceeds MAX_PATH (260 chars). The PIDL-based CFSTR_SHELLIDLIST is
+		// still offered and is not subject to that limit, so recover the paths from it.
+		if (FileDropList == nullptr || FileDropList->Length == 0) {
+			if (e->Data->GetDataPresent("Shell IDList Array")) {
+				FileDropList = ExtractPathsFromShellIdList(e->Data)->ToArray();
+			}
+		}
+		if (FileDropList == nullptr || FileDropList->Length == 0) return;
+		List<String^>^ skippedByPermissions = gcnew List<String^>();
+		List<String^>^ skippedByOther = gcnew List<String^>();
+		int addedCount = 0;
+		this->Cursor = Cursors::WaitCursor;
+		try
+		{
+			for each (String ^ FileDropItem in FileDropList) {
+				// Directory check WITHOUT BCL normalization: a raw
+				// Directory::Exists returns false for folders whose
+				// PARENT contains a trailing space/dot (Win32 strips
+				// it, the folder is reported as nonexistent) and the
+				// drop silently produced an empty list.
+				// NOTE: 8.3 short paths are accepted here as well; the
+				// short-to-long resolution happens inside TryAddFileToList.
+				if (TagReader::DirectoryExistsSafe(FileDropItem)) {
+					// Win32-based recursive walk: handles long
+					// paths and trailing spaces/dots in ANY
+					// component; unreadable folders are recorded,
+					// the walk never aborts.
+					List<String^>^ foundFiles = gcnew List<String^>();
+					TagReader::CollectFilesRecursive(
+						FileDropItem, foundFiles,
+						skippedByPermissions, skippedByOther);
+					for each (String ^ f in foundFiles) {
+						if (TryAddFileToList(f)) addedCount++;
+					}
+				}
+				else {
+					// File (or nonexistent item): extension and duplicate checks apply.
+					if (TryAddFileToList(FileDropItem)) addedCount++;
+				}
+			}
+		}
+		finally { this->Cursor = Cursors::Default; }
+		int totalSkipped = skippedByPermissions->Count + skippedByOther->Count;
+		if (totalSkipped > 0) {
+			StringBuilder^ msg = gcnew StringBuilder();
+			if (skippedByPermissions->Count > 0) {
+				msg->AppendFormat(
+					"{0} folder(s) could not be accessed due to permissions:\r\n",
+					skippedByPermissions->Count);
+				int show = Math::Min(skippedByPermissions->Count, 10);
+				for (int i = 0; i < show; i++) {
+					msg->AppendFormat("  {0}\r\n", skippedByPermissions[i]);
+				}
+				if (skippedByPermissions->Count > 10) {
+					msg->AppendFormat("  ... and {0} more\r\n", skippedByPermissions->Count - 10);
+				}
+				msg->AppendLine();
+			}
+			if (skippedByOther->Count > 0) {
+				msg->AppendFormat(
+					"{0} folder(s) could not be read (I/O or path error):\r\n",
+					skippedByOther->Count);
+				int show = Math::Min(skippedByOther->Count, 10);
+				for (int i = 0; i < show; i++) {
+					msg->AppendFormat("  {0}\r\n", skippedByOther[i]);
+				}
+				if (skippedByOther->Count > 10) {
+					msg->AppendFormat("  ... and {0} more\r\n", skippedByOther->Count - 10);
+				}
+				msg->AppendLine();
+			}
+			msg->Append("Files inside those folders were not added.");
+			MessageBox::Show(
+				msg->ToString(),
+				"Some folders were skipped",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Warning
+			);
+		}
+	}
+	private: List<String^>^ ExtractPathsFromShellIdList(System::Windows::Forms::IDataObject^ data) {
+		List<String^>^ paths = gcnew List<String^>();
 
-		// First process each item that has been dropped
-		for each(String ^ FileDropItem in FileDropList) {
-			if (Directory::Exists(FileDropItem)) {
-				// Check whether dropped item is directory and find all files in that directory
-				for each(String ^ FileDropDirItem in Directory::GetFiles(FileDropItem, "*.*", SearchOption::AllDirectories)) {
-					extension = FileDropDirItem->Substring(FileDropDirItem->LastIndexOf(".") + 1);
-					if ((extension == "flac") || (extension == "oga") || (extension == "ogg") || (extension == "wav")) {
-						// In directory search, only add relevant files
-						lstFiles->Items->Add(FileDropDirItem);
+		// Retrieve the raw CFSTR_SHELLIDLIST blob. Depending on how the shell rendered it, GetData returns either a MemoryStream or a byte array.
+		Object^ obj = data->GetData(L"Shell IDList Array");
+		array<Byte>^ bytes = nullptr;
+		Stream^ stream = dynamic_cast<Stream^>(obj);
+		if (stream != nullptr) {
+			bytes = gcnew array<Byte>((int)stream->Length);
+			stream->Read(bytes, 0, bytes->Length);
+		}
+		else {
+			bytes = dynamic_cast<array<Byte>^>(obj);
+		}
+		if (bytes == nullptr || bytes->Length < 8) return paths;
+
+		// Pin the managed buffer so the native PIDL pointers below stay valid.
+		cli::pin_ptr<Byte> pinned = &bytes[0];
+		Byte* pRaw = pinned;
+		const BYTE* pBase = pRaw;
+
+		// CIDA layout: UINT cidl, then UINT aoffset[cidl + 1].
+		UINT cidl = *(const UINT*)pBase;
+		const UINT* aoffset = (const UINT*)(pBase + sizeof(UINT));
+		if (cidl == 0) return paths;
+
+		// aoffset[0] -> absolute PIDL of the parent folder.
+		LPCITEMIDLIST parentPidl = (LPCITEMIDLIST)(pBase + aoffset[0]);
+
+		// Parent folder path. The parent folder itself is short enough for SHGetPathFromIDListW; only the files inside exceed MAX_PATH.
+		WCHAR parentBuf[MAX_PATH];
+		String^ parentPath = nullptr;
+		if (SHGetPathFromIDListW(parentPidl, parentBuf)) {
+			parentPath = gcnew String(parentBuf);
+		}
+
+		// Bind to the parent folder once, then ask for each child's name.
+		IShellFolder* pDesktop = NULL;
+		IShellFolder* pParentFolder = NULL;
+		if (SUCCEEDED(SHGetDesktopFolder(&pDesktop))) {
+			if (SUCCEEDED(pDesktop->BindToObject(parentPidl, NULL, __uuidof(IShellFolder), (void**)&pParentFolder))) {
+				for (UINT i = 1; i <= cidl; i++) {
+					// aoffset[i] -> PIDL of the item, relative to the parent.
+					LPCITEMIDLIST childPidl = (LPCITEMIDLIST)(pBase + aoffset[i]);
+
+					STRRET strret;
+					ZeroMemory(&strret, sizeof(strret));
+					if (SUCCEEDED(pParentFolder->GetDisplayNameOf(childPidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &strret))) {
+						WCHAR nameBuf[2048];
+						if (SUCCEEDED(StrRetToBufW(&strret, childPidl, nameBuf, 2048))) {
+							String^ name = gcnew String(nameBuf);
+							String^ fullPath = nullptr;
+							if (name->IndexOf(L'\\') >= 0 || name->IndexOf(L':') >= 0) {
+								// Already returned as a full path.
+								fullPath = name;
+							}
+							else if (parentPath != nullptr) {
+								// Bare file name: combine with the parent folder path.
+								fullPath = parentPath + L"\\" + name;
+							}
+							if (fullPath != nullptr) paths->Add(fullPath);
+						}
+						// GetDisplayNameOf may allocate the STRRET string with CoTaskMemAlloc; StrRetToBufW does not free it.
+						if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
+							CoTaskMemFree(strret.pOleStr);
+						}
 					}
 				}
 			}
-			else {
-				// If not a directory, just add the dropped item
-				lstFiles->Items->Add(FileDropItem);
-			}
+			if (pParentFolder != NULL) pParentFolder->Release();
+			pDesktop->Release();
 		}
+
+		return paths;
 	}
 
 	private: System::Void Form1_Load(System::Object^ sender, System::EventArgs^ e) {
 		Environment::CurrentDirectory = Application::StartupPath;
 		LoadSettings("settings.txt");
-		
+
 		checkBoxOptionMT_CheckedChanged(checkBoxOptionMT, nullptr);
 		checkBoxAddPrefix_CheckedChanged(checkBoxAddPrefix, nullptr);
 		checkBoxOptionR_CheckedChanged(checkBoxOptionR, nullptr);
 		checkCommandLine_CheckedChanged(checkCommandLine, nullptr);
 		checkCuesheet_CheckedChanged(checkCuesheet, nullptr);
+		chkReplayGain_CheckStateChanged(chkReplayGain, nullptr);
 
 		if (!(File::Exists("tools/flac.exe"))) {
-			MessageBox::Show("flac.exe is not found, FLAC frontend-H can't be used without it. Please reinstall FLAC frontend", "FLAC not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
+			MessageBox::Show("flac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "FLAC not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
 			// exit(1);
 		}
 		if (!(File::Exists("tools/metaflac.exe"))) {
-			MessageBox::Show("metaflac.exe is not found, FLAC frontend-H can't be used without it. Please reinstall FLAC frontend", "metaflac not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
+			MessageBox::Show("metaflac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "metaflac not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
 			// exit(1);
 		}
 	}
@@ -1771,6 +2578,9 @@ namespace FLACfrontend {
 		if (this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked) {
 			CheckForUpdate();
 		}
+	}
+	private: System::Void Form1_FormClosing(System::Object^ sender, System::Windows::Forms::FormClosingEventArgs^ e) {
+		SaveSettings("settings.txt"); // Save settings on close
 	}
 
 	private: System::Void checkBoxOptionP_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
@@ -1786,6 +2596,35 @@ namespace FLACfrontend {
 		else
 		{
 			textBoxMT->Enabled = false;
+		}
+	}
+	private: System::Void textBoxMT_KeyPress(System::Object^ sender, System::Windows::Forms::KeyPressEventArgs^ e)
+	{
+		// Allow only digits and control characters (Backspace, etc.)
+		if (!Char::IsDigit(e->KeyChar) && !Char::IsControl(e->KeyChar))
+		{
+			e->Handled = true;
+		}
+	}
+	private: System::Void textBoxMT_Validating(System::Object^ sender, System::ComponentModel::CancelEventArgs^ e)
+	{
+		// Only validate when the checkbox is enabled (otherwise the value is ignored anyway)
+		if (!checkBoxOptionMT->Checked) return;
+
+		String^ text = textBoxMT->Text->Trim();
+		int threads = 0;
+
+		// Empty or non-numeric: reset to default
+		if (String::IsNullOrEmpty(text) || !Int32::TryParse(text, threads))
+		{
+			textBoxMT->Text = L"1";
+			return;
+		}
+
+		// Clamp to 0
+		if (threads < 0)
+		{
+			textBoxMT->Text = L"0";
 		}
 	}
 	private: System::Void textBoxMT_TextChanged(System::Object^ sender, System::EventArgs^ e) {
@@ -1875,37 +2714,8 @@ namespace FLACfrontend {
 			e->SuppressKeyPress = true;
 		}
 	}
-};
-
-	public ref class Settings {
-	public:
-		//Encoding options
-		int compressionLevel;
-		bool verify;
-		bool replayGain;
-
-		//Additional options
-		bool optionP;
-		bool optionE;
-		bool optionMT;
-		int optionMTValue;
-		bool addPrefix;
-		String^ prefixUser;
-		bool optionR;
-		int optionRValue;
-		bool noPadding;
-		bool overwrite;
-		bool enableCommandLine;
-		String^ commandLineOptions;
-//		bool exactRice;
-//		bool riceParameterSearch;
-
-		// Preferences
-		bool checkForUpdatesOnStartup;
-		bool dontPreserveTimestampsPermissions;
-		bool saveCommandLineHistory;
-		int commandLineHistoryLimit;
-//		bool ignoreReadOnly;
+	private: System::Void Preferences_ShowViewTagsButtonChanged(System::Object^ sender, System::EventArgs^ e) {
+		btnViewTags->Visible = this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked;
+	}
 	};
 }
-

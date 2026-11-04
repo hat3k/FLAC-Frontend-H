@@ -18,7 +18,7 @@
 
 // Icon placed first or with lowest ID value becomes application icon
 
-LANGUAGE 19, 1
+LANGUAGE 9, 1
 #pragma code_page(1252)
 1           ICON         "app.ico"
 
