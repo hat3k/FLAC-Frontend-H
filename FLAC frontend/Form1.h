@@ -1374,6 +1374,11 @@ namespace FLACfrontend {
 		return (ext == ".wav" || ext == ".flac" || ext == ".ogg" || ext == ".oga" || ext == ".aiff" || ext == ".w64" || ext == ".raw");
 	}
 	private: bool TryAddFileToList(String^ path) {
+		// Reject null/empty input before any further processing.
+		if (String::IsNullOrEmpty(path)) {
+			return false;
+		}
+
 		// Windows XP Explorer passes 8.3 SHORT paths via drag-and-drop (and
 		// sometimes via common dialogs) whenever the full path exceeds
 		// MAX_PATH (260 chars). In 8.3 form the extension is truncated to
@@ -1382,6 +1387,12 @@ namespace FLACfrontend {
 		// Resolve every path component to its long form first. For paths
 		// that are already long this changes nothing.
 		String^ resolvedPath = TagReader::GetLongPathSafe(path);
+
+		// GetLongPathSafe returns the input unchanged when it cannot resolve
+		// it (e.g. relative path). Guard against a null result as well.
+		if (String::IsNullOrEmpty(resolvedPath)) {
+			return false;
+		}
 
 		// Reject unsupported extensions
 		if (!IsSupportedAudioFile(resolvedPath)) {
@@ -1404,7 +1415,6 @@ namespace FLACfrontend {
 		else {
 			this->loadedFilePaths[resolvedPath] = 1;
 		}
-
 		this->lstFiles->Items->Add(resolvedPath);
 		return true;
 	}
@@ -2404,6 +2414,7 @@ namespace FLACfrontend {
 			}
 		}
 		if (FileDropList == nullptr || FileDropList->Length == 0) return;
+
 		List<String^>^ skippedByPermissions = gcnew List<String^>();
 		List<String^>^ skippedByOther = gcnew List<String^>();
 		int addedCount = 0;
@@ -2428,16 +2439,30 @@ namespace FLACfrontend {
 						FileDropItem, foundFiles,
 						skippedByPermissions, skippedByOther);
 					for each (String ^ f in foundFiles) {
-						if (TryAddFileToList(f)) addedCount++;
+						// One problematic file must never abort the whole
+						// drop: skip it and continue with the rest.
+						try {
+							if (TryAddFileToList(f)) addedCount++;
+						}
+						catch (Exception^) {
+							// ignore this file
+						}
 					}
 				}
 				else {
 					// File (or nonexistent item): extension and duplicate checks apply.
-					if (TryAddFileToList(FileDropItem)) addedCount++;
+					// One problematic file must never abort the whole drop.
+					try {
+						if (TryAddFileToList(FileDropItem)) addedCount++;
+					}
+					catch (Exception^) {
+						// ignore this file
+					}
 				}
 			}
 		}
 		finally { this->Cursor = Cursors::Default; }
+
 		int totalSkipped = skippedByPermissions->Count + skippedByOther->Count;
 		if (totalSkipped > 0) {
 			StringBuilder^ msg = gcnew StringBuilder();
@@ -2478,7 +2503,6 @@ namespace FLACfrontend {
 	}
 	private: List<String^>^ ExtractPathsFromShellIdList(System::Windows::Forms::IDataObject^ data) {
 		List<String^>^ paths = gcnew List<String^>();
-
 		// Retrieve the raw CFSTR_SHELLIDLIST blob. Depending on how the shell rendered it, GetData returns either a MemoryStream or a byte array.
 		Object^ obj = data->GetData(L"Shell IDList Array");
 		array<Byte>^ bytes = nullptr;
@@ -2499,10 +2523,21 @@ namespace FLACfrontend {
 
 		// CIDA layout: UINT cidl, then UINT aoffset[cidl + 1].
 		UINT cidl = *(const UINT*)pBase;
-		const UINT* aoffset = (const UINT*)(pBase + sizeof(UINT));
 		if (cidl == 0) return paths;
 
+		// The offset table must fit entirely inside the blob:
+		//   header    = sizeof(UINT)                 (cidl)
+		//   offsets[] = (cidl + 1) * sizeof(UINT)    (aoffset[0..cidl])
+		// Without this check a corrupted / truncated CIDA would make us
+		// read past the end of the managed array.
+		size_t headerSize = sizeof(UINT) + ((size_t)cidl + 1) * sizeof(UINT);
+		if ((size_t)bytes->Length < headerSize) return paths;
+
+		const UINT* aoffset = (const UINT*)(pBase + sizeof(UINT));
+
 		// aoffset[0] -> absolute PIDL of the parent folder.
+		// Guard every offset before turning it into a pointer.
+		if ((size_t)aoffset[0] >= (size_t)bytes->Length) return paths;
 		LPCITEMIDLIST parentPidl = (LPCITEMIDLIST)(pBase + aoffset[0]);
 
 		// Parent folder path. The parent folder itself is short enough for SHGetPathFromIDListW; only the files inside exceed MAX_PATH.
@@ -2519,6 +2554,8 @@ namespace FLACfrontend {
 			if (SUCCEEDED(pDesktop->BindToObject(parentPidl, NULL, __uuidof(IShellFolder), (void**)&pParentFolder))) {
 				for (UINT i = 1; i <= cidl; i++) {
 					// aoffset[i] -> PIDL of the item, relative to the parent.
+					// Reject an out-of-range offset from a corrupted CIDA.
+					if ((size_t)aoffset[i] >= (size_t)bytes->Length) continue;
 					LPCITEMIDLIST childPidl = (LPCITEMIDLIST)(pBase + aoffset[i]);
 
 					STRRET strret;
@@ -2548,7 +2585,6 @@ namespace FLACfrontend {
 			if (pParentFolder != NULL) pParentFolder->Release();
 			pDesktop->Release();
 		}
-
 		return paths;
 	}
 

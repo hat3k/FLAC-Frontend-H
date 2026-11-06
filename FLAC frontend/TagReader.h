@@ -251,13 +251,16 @@ namespace FLACfrontend {
 		/// STRING operation. Unlike the BCL System.IO.Path.GetExtension it
 		/// does NOT run the path through NormalizePath/PathHelper in mscorlib,
 		/// therefore it never throws PathTooLongException for paths >= 260 chars.
+		/// Both '\' and '/' are treated as directory separators.
 		/// Returns "" when the path has no extension.
 		/// </summary>
 		static String^ GetExtensionSafe(String^ filePath)
 		{
 			if (String::IsNullOrEmpty(filePath)) return L"";
 			int lastDot = filePath->LastIndexOf('.');
-			int lastSlash = filePath->LastIndexOf('\\');
+			int lastBackSlash = filePath->LastIndexOf('\\');
+			int lastForwardSlash = filePath->LastIndexOf('/');
+			int lastSlash = lastBackSlash > lastForwardSlash ? lastBackSlash : lastForwardSlash;
 			if (lastDot > lastSlash && lastDot < filePath->Length - 1)
 			{
 				return filePath->Substring(lastDot)->ToLowerInvariant();
