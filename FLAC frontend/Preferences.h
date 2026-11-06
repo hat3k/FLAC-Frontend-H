@@ -96,9 +96,9 @@ namespace FLACfrontend {
 			this->checkBoxPreferences_Show_View_Tags_Window = (gcnew System::Windows::Forms::CheckBox());
 			this->comboBoxProcessPriority = (gcnew System::Windows::Forms::ComboBox());
 			this->labelProcessPriority = (gcnew System::Windows::Forms::Label());
-			this->groupBoxPreferences_Tags = (gcnew System::Windows::Forms::GroupBox());
 			this->checkBoxPreferences_Show_View_Tags_Button = (gcnew System::Windows::Forms::CheckBox());
 			this->checkBoxPreferences_Parallel_Tags_Reading = (gcnew System::Windows::Forms::CheckBox());
+			this->groupBoxPreferences_Tags = (gcnew System::Windows::Forms::GroupBox());
 			(cli::safe_cast<System::ComponentModel::ISupportInitialize^>(this->numericUpDownCommandLineHistoryLimit))->BeginInit();
 			this->groupBoxPreferences_Tags->SuspendLayout();
 			this->SuspendLayout();
@@ -111,7 +111,9 @@ namespace FLACfrontend {
 			this->checkBoxCheckForUpdatesOnStartup->Size = System::Drawing::Size(163, 17);
 			this->checkBoxCheckForUpdatesOnStartup->TabIndex = 0;
 			this->checkBoxCheckForUpdatesOnStartup->Text = L"Check for updates on startup";
-			this->toolTipPreferences->SetToolTip(this->checkBoxCheckForUpdatesOnStartup, L"Automatically check for updates at startup.\r\nCheck for updates immediately when re-enabled.\r\n\r\nThis feature might fail on Windows XP due to outdated TLS protocols.");
+			this->toolTipPreferences->SetToolTip(this->checkBoxCheckForUpdatesOnStartup, L"Automatically check for updates at startup.\r\nCheck for updates immediately when r"
+				L"e-enabled.\r\n\r\nThis feature might fail on Windows XP due to outdated TLS protocol"
+				L"s.");
 			this->checkBoxCheckForUpdatesOnStartup->UseVisualStyleBackColor = true;
 			// 
 			// checkBoxDontPreserveTimestampsPermissions
@@ -121,7 +123,7 @@ namespace FLACfrontend {
 			this->checkBoxDontPreserveTimestampsPermissions->Name = L"checkBoxDontPreserveTimestampsPermissions";
 			this->checkBoxDontPreserveTimestampsPermissions->Size = System::Drawing::Size(228, 17);
 			this->checkBoxDontPreserveTimestampsPermissions->TabIndex = 1;
-			this->checkBoxDontPreserveTimestampsPermissions->Text = L"Don't preserve timestamps and permissions";
+			this->checkBoxDontPreserveTimestampsPermissions->Text = L"Don\'t preserve timestamps and permissions";
 			this->toolTipPreferences->SetToolTip(this->checkBoxDontPreserveTimestampsPermissions, resources->GetString(L"checkBoxDontPreserveTimestampsPermissions.ToolTip"));
 			this->checkBoxDontPreserveTimestampsPermissions->UseVisualStyleBackColor = true;
 			// 
@@ -133,6 +135,8 @@ namespace FLACfrontend {
 			this->checkBoxSaveCommandLineHistory->Size = System::Drawing::Size(182, 17);
 			this->checkBoxSaveCommandLineHistory->TabIndex = 2;
 			this->checkBoxSaveCommandLineHistory->Text = L"Save command-line history. Limit:";
+			this->toolTipPreferences->SetToolTip(this->checkBoxSaveCommandLineHistory, L"Remember the extra command-line options you typed in the\r\nmain window and offer t"
+				L"hem as a drop-down list.");
 			this->checkBoxSaveCommandLineHistory->UseVisualStyleBackColor = true;
 			this->checkBoxSaveCommandLineHistory->CheckedChanged += gcnew System::EventHandler(this, &Preferences::checkBoxSaveCommandLineHistory_CheckedChanged);
 			// 
@@ -145,6 +149,8 @@ namespace FLACfrontend {
 			this->numericUpDownCommandLineHistoryLimit->Name = L"numericUpDownCommandLineHistoryLimit";
 			this->numericUpDownCommandLineHistoryLimit->Size = System::Drawing::Size(44, 20);
 			this->numericUpDownCommandLineHistoryLimit->TabIndex = 3;
+			this->toolTipPreferences->SetToolTip(this->numericUpDownCommandLineHistoryLimit, L"Maximum number of remembered command-line entries.\r\nOlder entries are discarded w"
+				L"hen the limit is reached.");
 			this->numericUpDownCommandLineHistoryLimit->Value = System::Decimal(gcnew cli::array< System::Int32 >(4) { 10, 0, 0, 0 });
 			// 
 			// checkBoxIgnoreReadOnly
@@ -179,7 +185,8 @@ namespace FLACfrontend {
 			this->checkBoxDoNotAddDuplicatesToList->Size = System::Drawing::Size(185, 17);
 			this->checkBoxDoNotAddDuplicatesToList->TabIndex = 4;
 			this->checkBoxDoNotAddDuplicatesToList->Text = L"Do not add files already in the List";
-			this->toolTipPreferences->SetToolTip(this->checkBoxDoNotAddDuplicatesToList, L"If enabled, a file path already present in the list will not be added again.\r\nFiles with the same name in different folders are not affected.");
+			this->toolTipPreferences->SetToolTip(this->checkBoxDoNotAddDuplicatesToList, L"If enabled, a file path already present in the list will not be added again.\r\nFil"
+				L"es with the same name in different folders are not affected.");
 			this->checkBoxDoNotAddDuplicatesToList->UseVisualStyleBackColor = true;
 			// 
 			// checkBoxPreferences_Show_View_Tags_Window
@@ -189,19 +196,23 @@ namespace FLACfrontend {
 			this->checkBoxPreferences_Show_View_Tags_Window->Name = L"checkBoxPreferences_Show_View_Tags_Window";
 			this->checkBoxPreferences_Show_View_Tags_Window->Size = System::Drawing::Size(229, 17);
 			this->checkBoxPreferences_Show_View_Tags_Window->TabIndex = 1;
-			this->checkBoxPreferences_Show_View_Tags_Window->Text = L"Show 'View Tags' window before encoding";
-			this->toolTipPreferences->SetToolTip(this->checkBoxPreferences_Show_View_Tags_Window, L"Show 'View Tags' window before\r\nencoding with Album ReplayGain by Tags");
+			this->checkBoxPreferences_Show_View_Tags_Window->Text = L"Show \'View Tags\' window before encoding";
+			this->toolTipPreferences->SetToolTip(this->checkBoxPreferences_Show_View_Tags_Window, L"Show \'View Tags\' window before\r\nencoding with Album ReplayGain by Tags");
 			this->checkBoxPreferences_Show_View_Tags_Window->UseVisualStyleBackColor = true;
 			// 
 			// comboBoxProcessPriority
 			// 
 			this->comboBoxProcessPriority->DropDownStyle = System::Windows::Forms::ComboBoxStyle::DropDownList;
 			this->comboBoxProcessPriority->FormattingEnabled = true;
-			this->comboBoxProcessPriority->Items->AddRange(gcnew cli::array<System::Object^>(5) { L"Idle", L"BelowNormal", L"Normal", L"AboveNormal", L"High" });
+			this->comboBoxProcessPriority->Items->AddRange(gcnew cli::array< System::Object^  >(5) {
+				L"Idle", L"BelowNormal", L"Normal",
+					L"AboveNormal", L"High"
+			});
 			this->comboBoxProcessPriority->Location = System::Drawing::Point(99, 107);
 			this->comboBoxProcessPriority->Name = L"comboBoxProcessPriority";
 			this->comboBoxProcessPriority->Size = System::Drawing::Size(142, 21);
 			this->comboBoxProcessPriority->TabIndex = 6;
+			this->toolTipPreferences->SetToolTip(this->comboBoxProcessPriority, resources->GetString(L"comboBoxProcessPriority.ToolTip"));
 			// 
 			// labelProcessPriority
 			// 
@@ -211,6 +222,33 @@ namespace FLACfrontend {
 			this->labelProcessPriority->Size = System::Drawing::Size(81, 13);
 			this->labelProcessPriority->TabIndex = 5;
 			this->labelProcessPriority->Text = L"Process priority:";
+			this->toolTipPreferences->SetToolTip(this->labelProcessPriority, resources->GetString(L"labelProcessPriority.ToolTip"));
+			// 
+			// checkBoxPreferences_Show_View_Tags_Button
+			// 
+			this->checkBoxPreferences_Show_View_Tags_Button->AutoSize = true;
+			this->checkBoxPreferences_Show_View_Tags_Button->Location = System::Drawing::Point(6, 19);
+			this->checkBoxPreferences_Show_View_Tags_Button->Name = L"checkBoxPreferences_Show_View_Tags_Button";
+			this->checkBoxPreferences_Show_View_Tags_Button->Size = System::Drawing::Size(143, 17);
+			this->checkBoxPreferences_Show_View_Tags_Button->TabIndex = 0;
+			this->checkBoxPreferences_Show_View_Tags_Button->Text = L"Show \'View Tags\' button";
+			this->toolTipPreferences->SetToolTip(this->checkBoxPreferences_Show_View_Tags_Button, L"Show or hide the \'View tags\' button on the main window.\r\nThe button opens a detai"
+				L"led tag analysis and album grouping preview for all files in the list.");
+			this->checkBoxPreferences_Show_View_Tags_Button->UseVisualStyleBackColor = true;
+			this->checkBoxPreferences_Show_View_Tags_Button->CheckedChanged += gcnew System::EventHandler(this, &Preferences::checkBoxPreferences_Show_View_Tags_Button_CheckedChanged);
+			// 
+			// checkBoxPreferences_Parallel_Tags_Reading
+			// 
+			this->checkBoxPreferences_Parallel_Tags_Reading->AutoSize = true;
+			this->checkBoxPreferences_Parallel_Tags_Reading->Location = System::Drawing::Point(6, 65);
+			this->checkBoxPreferences_Parallel_Tags_Reading->Name = L"checkBoxPreferences_Parallel_Tags_Reading";
+			this->checkBoxPreferences_Parallel_Tags_Reading->Size = System::Drawing::Size(125, 17);
+			this->checkBoxPreferences_Parallel_Tags_Reading->TabIndex = 2;
+			this->checkBoxPreferences_Parallel_Tags_Reading->Text = L"Parallel Tags reading";
+			this->toolTipPreferences->SetToolTip(this->checkBoxPreferences_Parallel_Tags_Reading, L"Read tags of multiple files simultaneously using the thread pool.\r\n\r\nSpeeds up ta"
+				L"g reports and album grouping on multi-core systems,\r\nbut may be slower on a sing"
+				L"le-core CPU or a slow HDD.");
+			this->checkBoxPreferences_Parallel_Tags_Reading->UseVisualStyleBackColor = true;
 			// 
 			// groupBoxPreferences_Tags
 			// 
@@ -223,27 +261,6 @@ namespace FLACfrontend {
 			this->groupBoxPreferences_Tags->TabIndex = 7;
 			this->groupBoxPreferences_Tags->TabStop = false;
 			this->groupBoxPreferences_Tags->Text = L"Tags";
-			// 
-			// checkBoxPreferences_Show_View_Tags_Button
-			// 
-			this->checkBoxPreferences_Show_View_Tags_Button->AutoSize = true;
-			this->checkBoxPreferences_Show_View_Tags_Button->Location = System::Drawing::Point(6, 19);
-			this->checkBoxPreferences_Show_View_Tags_Button->Name = L"checkBoxPreferences_Show_View_Tags_Button";
-			this->checkBoxPreferences_Show_View_Tags_Button->Size = System::Drawing::Size(143, 17);
-			this->checkBoxPreferences_Show_View_Tags_Button->TabIndex = 0;
-			this->checkBoxPreferences_Show_View_Tags_Button->Text = L"Show 'View Tags' button";
-			this->checkBoxPreferences_Show_View_Tags_Button->UseVisualStyleBackColor = true;
-			this->checkBoxPreferences_Show_View_Tags_Button->CheckedChanged += gcnew System::EventHandler(this, &Preferences::checkBoxPreferences_Show_View_Tags_Button_CheckedChanged);
-			// 
-			// checkBoxPreferences_Parallel_Tags_Reading
-			// 
-			this->checkBoxPreferences_Parallel_Tags_Reading->AutoSize = true;
-			this->checkBoxPreferences_Parallel_Tags_Reading->Location = System::Drawing::Point(6, 65);
-			this->checkBoxPreferences_Parallel_Tags_Reading->Name = L"checkBoxPreferences_Parallel_Tags_Reading";
-			this->checkBoxPreferences_Parallel_Tags_Reading->Size = System::Drawing::Size(125, 17);
-			this->checkBoxPreferences_Parallel_Tags_Reading->TabIndex = 2;
-			this->checkBoxPreferences_Parallel_Tags_Reading->Text = L"Parallel Tags reading";
-			this->checkBoxPreferences_Parallel_Tags_Reading->UseVisualStyleBackColor = true;
 			// 
 			// Preferences
 			// 
