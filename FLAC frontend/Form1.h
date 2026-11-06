@@ -307,8 +307,8 @@ namespace FLACfrontend {
 			// 
 			// dlgAddFile
 			// 
-			this->dlgAddFile->Filter = L"Supported Files|*.wav;*.flac;*.ogg;*.oga;*.aiff;*.w64;*.raw|FLAC files|*.flac|Unc"
-				L"ompressed files|*.wav;*.w64;*.aiff;*.raw|OGG Files|*.ogg;*.oga";
+			this->dlgAddFile->Filter = L"Supported Files|*.wav;*.flac;*.ogg;*.oga;*.aif;*.aiff;*.w64;*.raw|FLAC files|*.flac|Unc"
+				L"ompressed files|*.wav;*.w64;*.aif;*.aiff;*.raw|OGG Files|*.ogg;*.oga";
 			this->dlgAddFile->Multiselect = true;
 			this->dlgAddFile->RestoreDirectory = true;
 			this->dlgAddFile->FileOk += gcnew System::ComponentModel::CancelEventHandler(this, &Form1::dlgAddFile_FileOk);
@@ -1371,7 +1371,7 @@ namespace FLACfrontend {
 		// and may throw PathTooLongException for paths >= 260 characters.
 		// GetExtensionSafe already returns the extension in lower case.
 		String^ ext = TagReader::GetExtensionSafe(path);
-		return (ext == ".wav" || ext == ".flac" || ext == ".ogg" || ext == ".oga" || ext == ".aiff" || ext == ".w64" || ext == ".raw");
+		return (ext == ".wav" || ext == ".flac" || ext == ".ogg" || ext == ".oga" || ext == ".aif" || ext == ".aiff" || ext == ".w64" || ext == ".raw");
 	}
 	private: bool TryAddFileToList(String^ path) {
 		// Reject null/empty input before any further processing.
@@ -2508,6 +2508,11 @@ namespace FLACfrontend {
 		array<Byte>^ bytes = nullptr;
 		Stream^ stream = dynamic_cast<Stream^>(obj);
 		if (stream != nullptr) {
+			// Shell may return a stream with Position != 0. 
+			// We must seek to the beginning before reading.
+			if (stream->CanSeek) {
+				stream->Position = 0;
+			}
 			bytes = gcnew array<Byte>((int)stream->Length);
 			stream->Read(bytes, 0, bytes->Length);
 		}
@@ -2540,17 +2545,39 @@ namespace FLACfrontend {
 		if ((size_t)aoffset[0] >= (size_t)bytes->Length) return paths;
 		LPCITEMIDLIST parentPidl = (LPCITEMIDLIST)(pBase + aoffset[0]);
 
-		// Parent folder path. The parent folder itself is short enough for SHGetPathFromIDListW; only the files inside exceed MAX_PATH.
-		WCHAR parentBuf[MAX_PATH];
+		// Parent folder path. 
+		// SHGetPathFromIDListW is limited to MAX_PATH (260 chars).
+		// If the parent folder itself exceeds MAX_PATH, it fails. 
+		// We must fallback to IShellFolder::GetDisplayNameOf with SHGDN_FORPARSING, 
+		// which does not have the MAX_PATH limitation and returns a STRRET.
 		String^ parentPath = nullptr;
+		WCHAR parentBuf[MAX_PATH];
 		if (SHGetPathFromIDListW(parentPidl, parentBuf)) {
 			parentPath = gcnew String(parentBuf);
 		}
 
-		// Bind to the parent folder once, then ask for each child's name.
 		IShellFolder* pDesktop = NULL;
 		IShellFolder* pParentFolder = NULL;
 		if (SUCCEEDED(SHGetDesktopFolder(&pDesktop))) {
+			// Fallback for long parent paths on Windows XP.
+			// Buffer is allocated on the managed heap (not on the stack) to keep
+			// stack usage low: 32768 WCHAR = 64 KB would be too much for XP's
+			// default 1 MB stack when combined with the caller's frames.
+			if (parentPath == nullptr) {
+				STRRET strret;
+				ZeroMemory(&strret, sizeof(strret));
+				if (SUCCEEDED(pDesktop->GetDisplayNameOf(parentPidl, SHGDN_FORPARSING, &strret))) {
+					array<WCHAR>^ nameBuf = gcnew array<WCHAR>(32768);
+					pin_ptr<WCHAR> pinnedName = &nameBuf[0];
+					if (SUCCEEDED(StrRetToBufW(&strret, parentPidl, pinnedName, 32768))) {
+						parentPath = gcnew String(pinnedName);
+					}
+					if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
+						CoTaskMemFree(strret.pOleStr);
+					}
+				}
+			}
+
 			if (SUCCEEDED(pDesktop->BindToObject(parentPidl, NULL, __uuidof(IShellFolder), (void**)&pParentFolder))) {
 				for (UINT i = 1; i <= cidl; i++) {
 					// aoffset[i] -> PIDL of the item, relative to the parent.
@@ -2561,9 +2588,11 @@ namespace FLACfrontend {
 					STRRET strret;
 					ZeroMemory(&strret, sizeof(strret));
 					if (SUCCEEDED(pParentFolder->GetDisplayNameOf(childPidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &strret))) {
-						WCHAR nameBuf[2048];
-						if (SUCCEEDED(StrRetToBufW(&strret, childPidl, nameBuf, 2048))) {
-							String^ name = gcnew String(nameBuf);
+						// Managed heap buffer, not stack (see note above).
+						array<WCHAR>^ nameBuf = gcnew array<WCHAR>(32768);
+						pin_ptr<WCHAR> pinnedName = &nameBuf[0];
+						if (SUCCEEDED(StrRetToBufW(&strret, childPidl, pinnedName, 32768))) {
+							String^ name = gcnew String(pinnedName);
 							String^ fullPath = nullptr;
 							if (name->IndexOf(L'\\') >= 0 || name->IndexOf(L':') >= 0) {
 								// Already returned as a full path.

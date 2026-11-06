@@ -92,9 +92,11 @@ namespace FLACfrontend {
 	/// <summary>
 	/// Compares strings with embedded numbers treated numerically,
 	/// so "track2" < "track10" (unlike lexicographic order).
+	/// Leading zeros inside digit runs are ignored, so "Disc1" == "Disc01",
+	/// "007" == "7", "1.01" == "1.1".
 	/// Used for sorting files by TRACKNUMBER in BuildDiscSignature.
-	/// Safe for all Unicode characters (Cyrillic, CJK, etc.) and 
-	/// protected against non-ASCII digit math errors.
+	/// Safe for all Unicode characters (Cyrillic, CJK, etc.) and protected
+	/// against non-ASCII digit math errors and integer overflow on long runs.
 	/// </summary>
 	public ref class NaturalComparer : public System::Collections::IComparer
 	{
@@ -107,40 +109,138 @@ namespace FLACfrontend {
 			if (sa == nullptr) return -1;
 			if (sb == nullptr) return 1;
 
+			// Normalize leading zeros in every digit run so that
+			// "Disc01" and "Disc1", "007" and "7", "1.01" and "1.1"
+			// compare as equal numbers.
+			String^ na = NormalizeLeadingZeros(sa);
+			String^ nb = NormalizeLeadingZeros(sb);
+
 			int ia = 0, ib = 0;
-			while (ia < sa->Length && ib < sb->Length)
+			while (ia < na->Length && ib < nb->Length)
 			{
-				wchar_t ca = sa[ia], cb = sb[ib];
-				// Strictly check for ASCII digits '0'-'9' to avoid Unicode digit math errors
-				// (e.g., Arabic or Thai digits would break the '- L'0'' math).
+				wchar_t ca = na[ia], cb = nb[ib];
+
+				// Strictly check for ASCII digits '0'-'9' to avoid Unicode
+				// digit math errors (e.g. Arabic or Thai digits would break
+				// the '- L'0'' math).
 				bool isDigitA = (ca >= L'0' && ca <= L'9');
 				bool isDigitB = (cb >= L'0' && cb <= L'9');
+
 				if (isDigitA && isDigitB)
 				{
-					int na = 0, nb = 0;
-					while (ia < sa->Length && sa[ia] >= L'0' && sa[ia] <= L'9')
+					// --- Digit run: compare as natural numbers ---
+					//
+					// After normalization both runs have no leading zeros,
+					// so the number of remaining digits directly determines
+					// the magnitude. Tracks / discs in the wild can be:
+					//   "1", "01", "007"        (leading zeros, normalized)
+					//   "1.01", "2.10"          (dot-separated multi-part)
+					//   "DiscA", "Disc 01", "Disc1"
+					int startIa = ia, startIb = ib;
+					while (ia < na->Length && na[ia] >= L'0' && na[ia] <= L'9') ia++;
+					while (ib < nb->Length && nb[ib] >= L'0' && nb[ib] <= L'9') ib++;
+
+					int lenA = ia - startIa;
+					int lenB = ib - startIb;
+
+					// Different number of significant digits: the longer run
+					// is numerically larger. Compare safely (no subtraction,
+					// which could overflow int for pathological inputs).
+					if (lenA != lenB)
+						return (lenA > lenB) ? 1 : -1;
+
+					// Same length. Parse up to 18 digits into __int64
+					// (max 9 999 999 999 999 999 999 < 9.22e18) and compare.
+					const int MAX_DIGITS = 18;
+					int parseCount = (lenA < MAX_DIGITS) ? lenA : MAX_DIGITS;
+
+					__int64 va = 0, vb = 0;
+					for (int i = 0; i < parseCount; i++)
 					{
-						na = na * 10 + (sa[ia] - L'0');
-						ia++;
+						va = va * 10 + (na[startIa + i] - L'0');
+						vb = vb * 10 + (nb[startIb + i] - L'0');
 					}
-					while (ib < sb->Length && sb[ib] >= L'0' && sb[ib] <= L'9')
+					if (va != vb)
+						return (va > vb) ? 1 : -1;
+
+					// Leading 18 digits are equal. If the runs are longer,
+					// compare the remaining digits byte by byte (safe for
+					// arbitrary length).
+					for (int i = MAX_DIGITS; i < lenA; i++)
 					{
-						nb = nb * 10 + (sb[ib] - L'0');
-						ib++;
+						wchar_t da = na[startIa + i];
+						wchar_t db = nb[startIb + i];
+						if (da != db)
+							return (da > db) ? 1 : -1;
 					}
-					if (na != nb) return na - nb;
+
+					// Digit runs are numerically equal; continue with the rest.
 				}
 				else
 				{
-					// For non-digits (including Cyrillic, CJK, etc.), 
-					// ToLowerInvariant safely handles case-insensitive comparison.
-					// CJK characters have no case, so this just returns 0 and moves on.
+					// --- Non-digit: case-insensitive character comparison ---
+					//
+					// Handles separators ('.', '/', '-', ' ', '_'), letters
+					// ("DiscA" vs "DiscB"), Cyrillic, CJK, etc.
+					// ToLowerInvariant is safe for all Unicode: characters
+					// without case (CJK) return themselves, so the comparison
+					// degrades to a plain code-point comparison for them.
 					int cmp = Char::ToLowerInvariant(ca) - Char::ToLowerInvariant(cb);
 					if (cmp != 0) return cmp;
 					ia++; ib++;
 				}
 			}
-			return sa->Length - sb->Length;
+
+			// One string is a prefix of the other: shorter comes first.
+			// Because leading zeros were normalized away, "Disc1" and
+			// "Disc01" both become "Disc1" and their lengths match here.
+			return na->Length - nb->Length;
+		}
+
+	private:
+		// Removes leading zeros in every digit run of the string.
+		//   "Disc01" → "Disc1"
+		//   "1.01"   → "1.1"
+		//   "007"    → "7"
+		//   "000"    → "0"     (a run of only zeros collapses to a single '0')
+		//   "abc"    → "abc"   (unchanged if there are no digits)
+		// Non-digit characters are copied verbatim.
+		static String^ NormalizeLeadingZeros(String^ s)
+		{
+			if (String::IsNullOrEmpty(s)) return s;
+
+			StringBuilder^ sb = gcnew StringBuilder(s->Length);
+			int i = 0;
+			while (i < s->Length)
+			{
+				wchar_t c = s[i];
+				if (c >= L'0' && c <= L'9')
+				{
+					int start = i;
+					while (i < s->Length && s[i] >= L'0' && s[i] <= L'9') i++;
+					int end = i;
+
+					// Skip leading zeros.
+					int eff = start;
+					while (eff < end && s[eff] == L'0') eff++;
+
+					if (eff == end)
+					{
+						// All zeros: keep a single '0'.
+						sb->Append(L'0');
+					}
+					else
+					{
+						sb->Append(s->Substring(eff, end - eff));
+					}
+				}
+				else
+				{
+					sb->Append(c);
+					i++;
+				}
+			}
+			return sb->ToString();
 		}
 	};
 
@@ -829,7 +929,13 @@ namespace FLACfrontend {
 			}
 			array<Dictionary<String^, String^>^>^ batchTags = ReadTagsBatch(uniqueFiles);
 			for (int i = 0; i < uniqueFiles->Count; i++) {
-				tagCache[uniqueFiles[i]] = batchTags[i];
+				// Defensive programming: ensure we never store nullptr in the cache,
+				// which would cause NullReferenceException in subsequent tag checks.
+				Dictionary<String^, String^>^ t = batchTags[i];
+				if (t == nullptr) {
+					t = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+				}
+				tagCache[uniqueFiles[i]] = t;
 			}
 
 			// === STEP 3: Process each folder ===
@@ -2096,6 +2202,7 @@ namespace FLACfrontend {
 		// from the UI thread only (one operation at a time), so at most one batch
 		// is active and static state is safe. Do NOT start two parallel tag reads
 		// concurrently.
+		static int _batchInProgress = 0;
 		static List<String^>^ _batchFiles;
 		static array<Dictionary<String^, String^>^>^ _batchResults;
 
@@ -2109,10 +2216,14 @@ namespace FLACfrontend {
 		{
 			try
 			{
-				_batchResults[index] = ReadTags(_batchFiles[index]);
+				Dictionary<String^, String^>^ tags = ReadTags(_batchFiles[index]);
+				_batchResults[index] = (tags != nullptr)
+					? tags
+					: gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
 			}
 			catch (Exception^)
 			{
+				// Ensure the slot is never left as nullptr even if ReadTags throws.
 				_batchResults[index] = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
 			}
 		}
@@ -2128,24 +2239,42 @@ namespace FLACfrontend {
 			int n = (files == nullptr) ? 0 : files->Count;
 			array<Dictionary<String^, String^>^>^ results = gcnew array<Dictionary<String^, String^>^>(n);
 
-			// Sequential path: parallel reading disabled by preference, or a single
-			// file is not worth spinning up the thread pool.
 			if (!UseParallelTagReading || n <= 1)
 			{
-				for (int i = 0; i < n; i++)
-				{
-					try { results[i] = ReadTags(files[i]); }
-					catch (Exception^) { results[i] = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase); }
+				for (int i = 0; i < n; i++) {
+					Dictionary<String^, String^>^ tags = ReadTags(files[i]);
+					results[i] = (tags != nullptr)
+						? tags
+						: gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
 				}
 				return results;
 			}
 
-			// Parallel path: distribute the reads across the thread pool.
-			_batchFiles = files;
-			_batchResults = results;
-			System::Threading::Tasks::Parallel::For(0, n, gcnew Action<int>(&TagReader::ReadBatchItem));
-			_batchFiles = nullptr;
-			_batchResults = nullptr;
+			// Protect against reentrancy: if a batch is already in progress, 
+			// fall back to sequential reading to avoid corrupting static state.
+			if (System::Threading::Interlocked::CompareExchange(_batchInProgress, 1, 0) != 0)
+			{
+				for (int i = 0; i < n; i++) {
+					Dictionary<String^, String^>^ tags = ReadTags(files[i]);
+					results[i] = (tags != nullptr)
+						? tags
+						: gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+				}
+				return results;
+			}
+
+			try
+			{
+				_batchFiles = files;
+				_batchResults = results;
+				System::Threading::Tasks::Parallel::For(0, n, gcnew Action<int>(&TagReader::ReadBatchItem));
+			}
+			finally
+			{
+				_batchFiles = nullptr;
+				_batchResults = nullptr;
+				System::Threading::Interlocked::Exchange(_batchInProgress, 0);
+			}
 			return results;
 		}
 	};
