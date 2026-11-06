@@ -94,17 +94,37 @@ namespace FLACfrontend {
 	/// so "track2" < "track10" (unlike lexicographic order).
 	/// Leading zeros inside digit runs are ignored, so "Disc1" == "Disc01",
 	/// "007" == "7", "1.01" == "1.1".
-	/// Used for sorting files by TRACKNUMBER in BuildDiscSignature.
+	///
+	/// Implements BOTH:
+	///   - System::Collections::IComparer       (non-generic) — used by
+	///     Array::Sort(keys, items, comparer) in BuildDiscSignature;
+	///   - System::Collections::Generic::IComparer&lt;String^&gt; — used by
+	///     List&lt;String^&gt;::Sort(comparer) in BuildTagReport.
+	///
 	/// Safe for all Unicode characters (Cyrillic, CJK, etc.) and protected
 	/// against non-ASCII digit math errors and integer overflow on long runs.
 	/// </summary>
-	public ref class NaturalComparer : public System::Collections::IComparer
+	public ref class NaturalComparer
+		: public System::Collections::IComparer,
+		public System::Collections::Generic::IComparer<String^>
 	{
 	public:
+		// Non-generic IComparer — used by Array::Sort(keys, items, comparer).
 		virtual int Compare(Object^ a, Object^ b)
 		{
-			String^ sa = dynamic_cast<String^>(a);
-			String^ sb = dynamic_cast<String^>(b);
+			return CompareStrings(dynamic_cast<String^>(a), dynamic_cast<String^>(b));
+		}
+
+		// Generic IComparer<String^> — used by List<String^>::Sort(comparer).
+		virtual int Compare(String^ a, String^ b)
+		{
+			return CompareStrings(a, b);
+		}
+
+	private:
+		// Shared implementation used by both interface methods.
+		static int CompareStrings(String^ sa, String^ sb)
+		{
 			if (sa == nullptr && sb == nullptr) return 0;
 			if (sa == nullptr) return -1;
 			if (sb == nullptr) return 1;
@@ -197,7 +217,6 @@ namespace FLACfrontend {
 			return na->Length - nb->Length;
 		}
 
-	private:
 		// Removes leading zeros in every digit run of the string.
 		//   "Disc01" → "Disc1"
 		//   "1.01"   → "1.1"
@@ -826,7 +845,7 @@ namespace FLACfrontend {
 			{
 				Dictionary<String^, bool>^ valuesDict = uniqueTagValues[key];
 				List<String^>^ sortedValues = gcnew List<String^>(valuesDict->Keys);
-				sortedValues->Sort(StringComparer::OrdinalIgnoreCase);
+				sortedValues->Sort(gcnew NaturalComparer());
 
 				tagOutput->AppendLine();
 				tagOutput->AppendFormat("--- {0} ({1} unique value{2}) ---\r\n",
