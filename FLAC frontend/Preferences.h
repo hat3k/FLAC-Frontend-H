@@ -208,19 +208,19 @@ namespace FLACfrontend {
 				L"Idle", L"BelowNormal", L"Normal",
 					L"AboveNormal", L"High"
 			});
-			this->comboBoxProcessPriority->Location = System::Drawing::Point(99, 107);
+			this->comboBoxProcessPriority->Location = System::Drawing::Point(99, 200);
 			this->comboBoxProcessPriority->Name = L"comboBoxProcessPriority";
 			this->comboBoxProcessPriority->Size = System::Drawing::Size(142, 21);
-			this->comboBoxProcessPriority->TabIndex = 6;
+			this->comboBoxProcessPriority->TabIndex = 7;
 			this->toolTipPreferences->SetToolTip(this->comboBoxProcessPriority, resources->GetString(L"comboBoxProcessPriority.ToolTip"));
 			// 
 			// labelProcessPriority
 			// 
 			this->labelProcessPriority->AutoSize = true;
-			this->labelProcessPriority->Location = System::Drawing::Point(12, 110);
+			this->labelProcessPriority->Location = System::Drawing::Point(12, 203);
 			this->labelProcessPriority->Name = L"labelProcessPriority";
 			this->labelProcessPriority->Size = System::Drawing::Size(81, 13);
-			this->labelProcessPriority->TabIndex = 5;
+			this->labelProcessPriority->TabIndex = 6;
 			this->labelProcessPriority->Text = L"Process priority:";
 			this->toolTipPreferences->SetToolTip(this->labelProcessPriority, resources->GetString(L"labelProcessPriority.ToolTip"));
 			// 
@@ -255,10 +255,10 @@ namespace FLACfrontend {
 			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Show_View_Tags_Button);
 			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Show_View_Tags_Window);
 			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Parallel_Tags_Reading);
-			this->groupBoxPreferences_Tags->Location = System::Drawing::Point(12, 134);
+			this->groupBoxPreferences_Tags->Location = System::Drawing::Point(12, 104);
 			this->groupBoxPreferences_Tags->Name = L"groupBoxPreferences_Tags";
 			this->groupBoxPreferences_Tags->Size = System::Drawing::Size(260, 90);
-			this->groupBoxPreferences_Tags->TabIndex = 7;
+			this->groupBoxPreferences_Tags->TabIndex = 5;
 			this->groupBoxPreferences_Tags->TabStop = false;
 			this->groupBoxPreferences_Tags->Text = L"Tags";
 			// 
@@ -272,9 +272,9 @@ namespace FLACfrontend {
 			this->Controls->Add(this->checkBoxSaveCommandLineHistory);
 			this->Controls->Add(this->numericUpDownCommandLineHistoryLimit);
 			this->Controls->Add(this->checkBoxDoNotAddDuplicatesToList);
+			this->Controls->Add(this->groupBoxPreferences_Tags);
 			this->Controls->Add(this->labelProcessPriority);
 			this->Controls->Add(this->comboBoxProcessPriority);
-			this->Controls->Add(this->groupBoxPreferences_Tags);
 			this->Controls->Add(this->checkBoxIgnoreReadOnly);
 			this->Controls->Add(this->buttonOkPreferences);
 			this->FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedSingle;
