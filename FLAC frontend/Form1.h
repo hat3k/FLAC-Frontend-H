@@ -2388,14 +2388,21 @@ namespace FLACfrontend {
 		   // ----------------------------//
 
 	private: System::Void lstFiles_DragEnter(System::Object^ sender, System::Windows::Forms::DragEventArgs^ e) {
-		// Show user that dragdrop is possible.
-		// Accept the drop when the shell offers either plain file paths (CF_HDROP)
-		// or shell item id lists (CFSTR_SHELLIDLIST). On Windows XP the shell may
-		// fail to render CF_HDROP when the full path exceeds MAX_PATH (260 chars),
-		// while the PIDL-based format is still offered and is not length-limited.
-		if (e->Data->GetDataPresent(DataFormats::FileDrop) ||
-			e->Data->GetDataPresent("Shell IDList Array"))
+		if (!e->Data->GetDataPresent(DataFormats::FileDrop) &&
+			!e->Data->GetDataPresent("Shell IDList Array"))
+		{
+			e->Effect = DragDropEffects::None;
+			return;
+		}
+
+		// Pick an effect that the drag source actually allows.
+		// CD/DVD sources only allow Copy; HDD sources allow Copy/Move/Link.
+		if ((e->AllowedEffect & DragDropEffects::Copy) == DragDropEffects::Copy)
+			e->Effect = DragDropEffects::Copy;
+		else if ((e->AllowedEffect & DragDropEffects::Link) == DragDropEffects::Link)
 			e->Effect = DragDropEffects::Link;
+		else if ((e->AllowedEffect & DragDropEffects::Move) == DragDropEffects::Move)
+			e->Effect = DragDropEffects::Move;
 		else
 			e->Effect = DragDropEffects::None;
 	}
@@ -2503,12 +2510,14 @@ namespace FLACfrontend {
 	}
 	private: List<String^>^ ExtractPathsFromShellIdList(System::Windows::Forms::IDataObject^ data) {
 		List<String^>^ paths = gcnew List<String^>();
-		// Retrieve the raw CFSTR_SHELLIDLIST blob. Depending on how the shell rendered it, GetData returns either a MemoryStream or a byte array.
+
+		// Retrieve the raw CFSTR_SHELLIDLIST blob. Depending on how the shell rendered it,
+		// GetData returns either a MemoryStream or a byte array.
 		Object^ obj = data->GetData(L"Shell IDList Array");
 		array<Byte>^ bytes = nullptr;
 		Stream^ stream = dynamic_cast<Stream^>(obj);
 		if (stream != nullptr) {
-			// Shell may return a stream with Position != 0. 
+			// Shell may return a stream with Position != 0.
 			// We must seek to the beginning before reading.
 			if (stream->CanSeek) {
 				stream->Position = 0;
@@ -2541,78 +2550,109 @@ namespace FLACfrontend {
 		const UINT* aoffset = (const UINT*)(pBase + sizeof(UINT));
 
 		// aoffset[0] -> absolute PIDL of the parent folder.
-		// Guard every offset before turning it into a pointer.
-		if ((size_t)aoffset[0] >= (size_t)bytes->Length) return paths;
+		// Guard every offset: must be within bounds AND point past the CIDA header.
+		if ((size_t)aoffset[0] < headerSize || (size_t)aoffset[0] >= (size_t)bytes->Length) {
+			return paths;
+		}
 		LPCITEMIDLIST parentPidl = (LPCITEMIDLIST)(pBase + aoffset[0]);
 
-		// Parent folder path. 
-		// SHGetPathFromIDListW is limited to MAX_PATH (260 chars).
-		// If the parent folder itself exceeds MAX_PATH, it fails. 
-		// We must fallback to IShellFolder::GetDisplayNameOf with SHGDN_FORPARSING, 
-		// which does not have the MAX_PATH limitation and returns a STRRET.
 		String^ parentPath = nullptr;
-		WCHAR parentBuf[MAX_PATH];
-		if (SHGetPathFromIDListW(parentPidl, parentBuf)) {
-			parentPath = gcnew String(parentBuf);
-		}
-
 		IShellFolder* pDesktop = NULL;
 		IShellFolder* pParentFolder = NULL;
+
 		if (SUCCEEDED(SHGetDesktopFolder(&pDesktop))) {
-			// Fallback for long parent paths on Windows XP.
-			// Buffer is allocated on the managed heap (not on the stack) to keep
-			// stack usage low: 32768 WCHAR = 64 KB would be too much for XP's
-			// default 1 MB stack when combined with the caller's frames.
-			if (parentPath == nullptr) {
-				STRRET strret;
-				ZeroMemory(&strret, sizeof(strret));
-				if (SUCCEEDED(pDesktop->GetDisplayNameOf(parentPidl, SHGDN_FORPARSING, &strret))) {
-					array<WCHAR>^ nameBuf = gcnew array<WCHAR>(32768);
-					pin_ptr<WCHAR> pinnedName = &nameBuf[0];
-					if (SUCCEEDED(StrRetToBufW(&strret, parentPidl, pinnedName, 32768))) {
-						parentPath = gcnew String(pinnedName);
-					}
-					if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
-						CoTaskMemFree(strret.pOleStr);
-					}
+			// The try/finally must wrap everything after acquiring pDesktop,
+			// not just the child iteration loop. Otherwise, an OutOfMemoryException
+			// during the parentPath fallback allocation would leak pDesktop.
+			try {
+				// 1. Try the standard MAX_PATH way first.
+				WCHAR parentBuf[MAX_PATH];
+				if (SHGetPathFromIDListW(parentPidl, parentBuf)) {
+					parentPath = gcnew String(parentBuf);
 				}
-			}
-
-			if (SUCCEEDED(pDesktop->BindToObject(parentPidl, NULL, __uuidof(IShellFolder), (void**)&pParentFolder))) {
-				for (UINT i = 1; i <= cidl; i++) {
-					// aoffset[i] -> PIDL of the item, relative to the parent.
-					// Reject an out-of-range offset from a corrupted CIDA.
-					if ((size_t)aoffset[i] >= (size_t)bytes->Length) continue;
-					LPCITEMIDLIST childPidl = (LPCITEMIDLIST)(pBase + aoffset[i]);
-
+				else {
+					// Fallback for long parent paths on Windows XP.
 					STRRET strret;
 					ZeroMemory(&strret, sizeof(strret));
-					if (SUCCEEDED(pParentFolder->GetDisplayNameOf(childPidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &strret))) {
-						// Managed heap buffer, not stack (see note above).
-						array<WCHAR>^ nameBuf = gcnew array<WCHAR>(32768);
-						pin_ptr<WCHAR> pinnedName = &nameBuf[0];
-						if (SUCCEEDED(StrRetToBufW(&strret, childPidl, pinnedName, 32768))) {
-							String^ name = gcnew String(pinnedName);
-							String^ fullPath = nullptr;
-							if (name->IndexOf(L'\\') >= 0 || name->IndexOf(L':') >= 0) {
-								// Already returned as a full path.
-								fullPath = name;
+					if (SUCCEEDED(pDesktop->GetDisplayNameOf(parentPidl, SHGDN_FORPARSING, &strret))) {
+						// Wrap the managed allocation in its own try/finally to guarantee
+						// CoTaskMemFree is called even if gcnew throws OOM.
+						try {
+							array<WCHAR>^ parentBuf2 = gcnew array<WCHAR>(32768);
+							pin_ptr<WCHAR> pinnedParent = &parentBuf2[0];
+							if (SUCCEEDED(StrRetToBufW(&strret, parentPidl, pinnedParent, 32768))) {
+								parentPath = gcnew String(pinnedParent);
 							}
-							else if (parentPath != nullptr) {
-								// Bare file name: combine with the parent folder path.
-								fullPath = parentPath + L"\\" + name;
-							}
-							if (fullPath != nullptr) paths->Add(fullPath);
 						}
-						// GetDisplayNameOf may allocate the STRRET string with CoTaskMemAlloc; StrRetToBufW does not free it.
-						if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
-							CoTaskMemFree(strret.pOleStr);
+						finally {
+							if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
+								CoTaskMemFree(strret.pOleStr);
+							}
+						}
+					}
+				}
+
+				// 2. Bind to the parent folder and iterate children.
+				if (SUCCEEDED(pDesktop->BindToObject(parentPidl, NULL, __uuidof(IShellFolder), (void**)&pParentFolder))) {
+					// Allocate the child-name buffer ONCE and reuse it for every child.
+					// This avoids one 64 KB allocation per file when many files are
+					// dropped at once. The buffer lives on the managed heap (not on the
+					// stack) to keep XP stack usage low. pin_ptr keeps it pinned for the
+					// whole loop so the native StrRetToBufW call sees a stable pointer.
+					array<WCHAR>^ nameBuf = gcnew array<WCHAR>(32768);
+					pin_ptr<WCHAR> pinnedName = &nameBuf[0];
+
+					for (UINT i = 1; i <= cidl; i++) {
+						// Also check against headerSize to prevent pointing into the
+						// CIDA header itself (protection against malformed CIDA).
+						if ((size_t)aoffset[i] < headerSize || (size_t)aoffset[i] >= (size_t)bytes->Length) {
+							continue;
+						}
+
+						LPCITEMIDLIST childPidl = (LPCITEMIDLIST)(pBase + aoffset[i]);
+						STRRET strret;
+						ZeroMemory(&strret, sizeof(strret));
+
+						if (SUCCEEDED(pParentFolder->GetDisplayNameOf(childPidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &strret))) {
+							// Wrap child processing in try/finally so strret.pOleStr is
+							// always freed, regardless of where an exception occurs.
+							try {
+								if (SUCCEEDED(StrRetToBufW(&strret, childPidl, pinnedName, 32768))) {
+									String^ name = gcnew String(pinnedName);
+									String^ fullPath = nullptr;
+
+									if (name->IndexOf(L'\\') >= 0 || name->IndexOf(L':') >= 0) {
+										// Already returned as a full path.
+										fullPath = name;
+									}
+									else if (parentPath != nullptr) {
+										// Bare file name: combine with the parent folder path.
+										// Account for a trailing backslash (e.g., CD-ROM root "D:\").
+										String^ sep = parentPath->EndsWith(L"\\") ? L"" : L"\\";
+										fullPath = parentPath + sep + name;
+									}
+
+									if (fullPath != nullptr) {
+										paths->Add(fullPath);
+									}
+								}
+							}
+							finally {
+								if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
+									CoTaskMemFree(strret.pOleStr);
+								}
+							}
 						}
 					}
 				}
 			}
-			if (pParentFolder != NULL) pParentFolder->Release();
-			pDesktop->Release();
+			finally {
+				// Guaranteed cleanup of COM interfaces regardless of where an exception occurred.
+				if (pParentFolder != NULL) {
+					pParentFolder->Release();
+				}
+				pDesktop->Release();
+			}
 		}
 		return paths;
 	}
