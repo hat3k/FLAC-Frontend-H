@@ -269,17 +269,19 @@ namespace FLACfrontend {
 
 	/// <summary>
 	/// Universal tag reader for all formats supported by the application.
-	/// Reads Vorbis comments directly from the file container (no external tools).
+	/// Reads metadata directly from the file container (no external tools).
 	///
-	/// Also hosts album-grouping logic used for ReplayGain Album calculation.
+	/// Supported tag sources:
+	///   .flac        - native FLAC container (VORBIS_COMMENT metadata block)
+	///   .ogg / .oga  - Ogg Vorbis, Ogg FLAC, Ogg Opus, Ogg Speex
+	///   .wav         - RIFF WAVE (LIST/INFO chunk, id3 chunk)
+	///   .aif / .aiff - AIFF/AIFC (NAME/AUTH/ANNO/(c) chunks, ID3 chunk)
+	///   .w64         - Sony Wave64 (LIST/INFO-like chunk, id3 chunk)
+	///   .raw         - raw PCM, no metadata
 	///
-	/// Currently supported tag sources:
-	///   .flac  - native FLAC container (VORBIS_COMMENT metadata block)
-	///   .ogg   - Ogg Vorbis (comment header packet)
-	///   .oga   - Ogg FLAC (comment header packet)
-	///
-	/// Other formats (wav, aiff, w64, raw) do not carry Vorbis comments
-	/// and return an empty dictionary.
+	/// WAV/AIFF/W64 native fields are mapped to Vorbis-comment key names
+	/// (TITLE, ARTIST, ALBUM, DATE, TRACKNUMBER, ...) so that album grouping
+	/// and ReplayGain logic work identically for every format.
 	///
 	/// Windows XP / .NET 2.0 compatible. All methods are static.
 	/// Bypasses MAX_PATH (260 char) limitations using Win32 CreateFileW
@@ -585,8 +587,11 @@ namespace FLACfrontend {
 		// =====================================================================
 
 		/// <summary>
-		/// Reads all Vorbis comments from the given file.
-		/// Returns an empty dictionary on any error (file not found, not supported, no tags, ...).
+		/// Reads all tags from the given file and normalises them to
+		/// Vorbis-comment key names (TITLE, ARTIST, ALBUM, ...).
+		/// Supported: .flac, .ogg/.oga, .wav, .aif/.aiff, .w64.
+		/// Returns an empty dictionary on any error (file not found, not
+		/// supported, no tags, ...).
 		/// Keys are case-insensitive (OrdinalIgnoreCase).
 		/// If a key appears more than once, only the first occurrence is kept
 		/// (matches metaflac --export-tags-to behaviour used elsewhere in the app).
@@ -599,7 +604,6 @@ namespace FLACfrontend {
 			if (String::IsNullOrEmpty(filePath))
 				return empty;
 
-			// Use safe extension getter to avoid PathTooLongException in .NET < 4.6.2
 			String^ ext = GetExtensionSafe(filePath);
 			if (String::IsNullOrEmpty(ext))
 				return empty;
@@ -608,14 +612,23 @@ namespace FLACfrontend {
 				return ReadFlacTags(filePath);
 			if (ext == ".ogg" || ext == ".oga")
 				return ReadOggTags(filePath);
+			if (ext == ".wav")
+				return ReadWavTags(filePath);
+			if (ext == ".aif" || ext == ".aiff")
+				return ReadAiffTags(filePath);
+			if (ext == ".w64")
+				return ReadW64Tags(filePath);
 
-			// wav / aiff / w64 / raw do not carry Vorbis comments
+			// .raw carries no metadata
 			return empty;
 		}
 
 		/// <summary>
-		/// Reads the FLAC STREAMINFO metadata block (block type 0).
-		/// Returns nullptr if the file is not a native FLAC or on any error.
+		/// Reads the FLAC STREAMINFO metadata block (block type 0) from a
+		/// native .flac file. Returns nullptr for anything that is not a
+		/// native FLAC stream at offset 0 (including Ogg FLAC, where the
+		/// "fLaC" signature lives inside the first Ogg packet) or on any
+		/// error.
 		/// </summary>
 		static FlacStreamInfo^ ReadStreamInfo(String^ filePath)
 		{
@@ -704,6 +717,10 @@ namespace FLACfrontend {
 		/// coverage warnings, and unique values per key.
 		/// Tag reading is batched (parallel or sequential per preference) first,
 		/// then the report is built sequentially to preserve the file order.
+		///
+		/// The FLAC / OGG / Other counters are based on file extension, not on
+		/// the actual codec: ".oga" can be Ogg FLAC or Ogg Opus, and both are
+		/// counted as "OGG/Vorbis files".
 		/// </summary>
 		static String^ BuildTagReport(List<String^>^ files)
 		{
@@ -1265,15 +1282,19 @@ namespace FLACfrontend {
 				}
 			}
 
-			// === STEP 4: sibling merging (only for folders without MBID) ===
+			// === STEP 4: sibling merging (only for folders not fully covered by MBID) ===
 			//
 			// For each set of sibling folders (same parent), if they all share
 			// the same ALBUM + YEAR + DISCTOTAL > 1, we treat them as parts of
-			// one multi-disc release and merge them. But if among the siblings
-			// there are *copies* of the same disc (identical audio fingerprint),
-			// we must not merge them into one group - instead, we split the
-			// siblings into "generations": generation 0 = original discs,
-			// generation 1 = their copies, etc.
+			// one multi-disc release and merge them. If even one file in the
+			// sibling set lacks a MUSICBRAINZ_ALBUMID, the set is merged by
+			// tags; if every file has an MBID, STEP 3.1b already handled it
+			// and we skip the set here.
+			//
+			// If among the siblings there are *copies* of the same disc
+			// (identical audio fingerprint), we must not merge them into one
+			// group - instead, we split the siblings into "generations":
+			// generation 0 = original discs, generation 1 = their copies, etc.
 			//
 			// A disc is identified by its DISCNUMBER inside a folder. A folder
 			// may contain more than one disc (e.g. a mixed folder with both
@@ -1549,7 +1570,7 @@ namespace FLACfrontend {
 	private:
 
 		// =====================================================================
-		//  PRIVATE - NATIVE INTEROP (P/Invoke declarations)
+		//  PRIVATE - 1. NATIVE INTEROP (P/Invoke declarations)
 		// =====================================================================
 
 		/// <summary>
@@ -1612,7 +1633,7 @@ namespace FLACfrontend {
 			static bool NativeFindClose(IntPtr findHandle);
 
 		// =====================================================================
-		//  PRIVATE - LOW-LEVEL FILE I/O
+		//  PRIVATE - 2. LOW-LEVEL FILE I/O
 		// =====================================================================
 
 		/// <summary>
@@ -1672,12 +1693,25 @@ namespace FLACfrontend {
 		}
 
 		/// <summary>
-		/// Skips 'count' bytes in a stream without allocating a buffer
-		/// larger than necessary. Used when CanSeek is false.
+		/// Skips 'count' bytes in a stream. Uses Seek() when the stream is
+		/// seekable (fast, no allocation) and falls back to a 64 KB scratch
+		/// buffer otherwise. Never throws.
 		/// </summary>
 		static void SkipBytes(Stream^ s, int count)
 		{
-			array<Byte>^ scratch = gcnew array<Byte>(4096);
+			if (count <= 0) return;
+
+			// Fast path: seek directly. Avoids 10 000 x 4 KB reads when skipping
+			// the 'data' chunk of a 40 MB WAV on a slow / network drive, and
+			// avoids silently bailing out when a network read returns 0 early.
+			if (s->CanSeek)
+			{
+				s->Seek(count, SeekOrigin::Current);
+				return;
+			}
+
+			// Slow path for non-seekable streams (e.g. pipes).
+			array<Byte>^ scratch = gcnew array<Byte>(65536);
 			while (count > 0)
 			{
 				int toRead = count < scratch->Length ? count : scratch->Length;
@@ -1698,9 +1732,169 @@ namespace FLACfrontend {
 				| (buf[offset + 3] << 24));
 		}
 
+		/// <summary>
+		/// Reads a big-endian 32-bit unsigned integer from a byte array.
+		/// </summary>
+		static unsigned int ReadUInt32BE(array<Byte>^ buf, int offset)
+		{
+			return ((unsigned int)buf[offset] << 24)
+				| ((unsigned int)buf[offset + 1] << 16)
+				| ((unsigned int)buf[offset + 2] << 8)
+				| ((unsigned int)buf[offset + 3]);
+		}
+
+		/// <summary>
+		/// Reads a little-endian 64-bit unsigned integer from a byte array.
+		/// </summary>
+		static unsigned __int64 ReadUInt64LE(array<Byte>^ buf, int offset)
+		{
+			unsigned __int64 v = 0;
+			for (int i = 7; i >= 0; i--)
+				v = (v << 8) | (unsigned __int64)buf[offset + i];
+			return v;
+		}
+
+		/// <summary>
+		/// Reads a chunk of 'count' bytes from a stream into a managed array.
+		/// Returns nullptr on EOF / short read.
+		/// </summary>
+		static array<Byte>^ ReadBlock(Stream^ s, int count)
+		{
+			if (count <= 0) return gcnew array<Byte>(0);
+			array<Byte>^ buf = gcnew array<Byte>(count);
+			if (ReadExact(s, buf, count) != count) return nullptr;
+			return buf;
+		}
+
 		// =====================================================================
-		//  PRIVATE - FORMAT-SPECIFIC READERS
+		//  PRIVATE - 3. STRING DECODING HELPERS
 		// =====================================================================
+
+		/// <summary>
+		/// Decodes a byte range as UTF-8, falling back to Windows-1252
+		/// (the historical RIFF INFO encoding) when the bytes are not valid
+		/// UTF-8 or contain U+FFFD padding. CP1252 is used explicitly instead
+		/// of Encoding::Default so that non-Western locales do not produce
+		/// mojibake for legacy Latin-1 tags. Never throws.
+		/// </summary>
+		static String^ DecodeAnsiOrUtf8(array<Byte>^ data, int offset, int length)
+		{
+			if (length <= 0) return L"";
+
+			// 1. Try strict UTF-8, trimming 0..3 trailing bytes.
+			//    Writers sometimes append padding bytes (0xEF 0xBF 0xBD = U+FFFD
+			//    in UTF-8) after the actual string. If the result contains U+FFFD,
+			//    treat it as a failure and try a shorter prefix.
+			for (int trim = 0; trim < 4 && length - trim > 0; trim++)
+			{
+				try
+				{
+					UTF8Encoding^ strictUtf8 = gcnew UTF8Encoding(false, true);
+					String^ s = strictUtf8->GetString(data, offset, length - trim);
+					if (s->IndexOf((wchar_t)0xFFFD) < 0)
+						return s;
+					// Contains U+FFFD: the encoder wrote garbage. Try trimming.
+				}
+				catch (Exception^) { /* try trimming one more byte */ }
+			}
+
+			// 2. Not valid UTF-8 (or all candidates contained U+FFFD). Fall back to
+			//    Windows-1252, the historical RIFF INFO encoding.
+			try
+			{
+				return gcnew String(Encoding::GetEncoding(1252)->GetChars(data, offset, length));
+			}
+			catch (Exception^) { /* code page not available */ }
+
+			return L"";
+		}
+
+		/// <summary>
+		/// Decodes ID3v2 text according to the encoding byte:
+		///   0 = ISO-8859-1, 1 = UTF-16 with BOM, 2 = UTF-16 BE, 3 = UTF-8.
+		/// Cuts the string at its null terminator (0x00 for single-byte
+		/// encodings, 0x00 0x00 aligned to 2 for UTF-16). For UTF-8, trims
+		/// 0..3 trailing bytes and rejects strings containing U+FFFD.
+		/// Returns nullptr when the frame is empty or cannot be decoded.
+		/// </summary>
+		static String^ DecodeId3Text(array<Byte>^ data, int offset, int length, Byte encoding)
+		{
+			if (length <= 0) return nullptr;
+
+			// For single-byte encodings, cut at the first NUL.
+			// For UTF-16, cut at the first 0x00 0x00 pair (aligned to 2).
+			int realLen = length;
+			if (encoding == 0 || encoding == 3)
+			{
+				for (int i = 0; i < length; i++)
+				{
+					if (data[offset + i] == 0) { realLen = i; break; }
+				}
+			}
+			else
+			{
+				for (int i = 0; i + 1 < length; i += 2)
+				{
+					if (data[offset + i] == 0 && data[offset + i + 1] == 0) { realLen = i; break; }
+				}
+			}
+			if (realLen <= 0) return nullptr;
+
+			try
+			{
+				switch (encoding)
+				{
+				case 0: // ISO-8859-1
+					return gcnew String(Encoding::GetEncoding(28591)->GetChars(data, offset, realLen));
+
+				case 1: // UTF-16 with BOM (or LE without BOM)
+					if (realLen >= 2)
+					{
+						bool be = (data[offset] == 0xFE && data[offset + 1] == 0xFF);
+						bool le = (data[offset] == 0xFF && data[offset + 1] == 0xFE);
+						if (be)
+							return gcnew String(Encoding::BigEndianUnicode->GetChars(data, offset + 2, realLen - 2));
+						if (le)
+							return gcnew String(Encoding::Unicode->GetChars(data, offset + 2, realLen - 2));
+						return gcnew String(Encoding::Unicode->GetChars(data, offset, realLen));
+					}
+					return nullptr;
+
+				case 2: // UTF-16 BE without BOM
+					return gcnew String(Encoding::BigEndianUnicode->GetChars(data, offset, realLen));
+
+				case 3: // UTF-8 (strict, no U+FFFD)
+					for (int trim = 0; trim < 4 && realLen - trim > 0; trim++)
+					{
+						try
+						{
+							UTF8Encoding^ strictUtf8 = gcnew UTF8Encoding(false, true);
+							String^ s = strictUtf8->GetString(data, offset, realLen - trim);
+							if (s->IndexOf((wchar_t)0xFFFD) < 0)
+								return s;
+						}
+						catch (Exception^) { /* try trimming */ }
+					}
+					return nullptr;
+
+				default:
+					return nullptr;
+				}
+			}
+			catch (Exception^) { return nullptr; }
+		}
+
+		// =====================================================================
+		//  PRIVATE - 4. FORMAT-SPECIFIC READERS
+		// =====================================================================
+		//
+		// Sub-order: FLAC -> Ogg -> WAV -> AIFF -> W64 -> ID3v2 (shared).
+		// Each reader is placed so that it only calls helpers defined ABOVE it
+		// in the file, making the file readable top-to-bottom.
+
+		// ---------------------------------------------------------------------
+		//  4a. FLAC (native container)
+		// ---------------------------------------------------------------------
 
 		/// <summary>
 		/// Reads Vorbis comments from a native FLAC container by locating
@@ -1772,8 +1966,12 @@ namespace FLACfrontend {
 			return tags;
 		}
 
+		// ---------------------------------------------------------------------
+		//  4b. Ogg (Vorbis / FLAC / Opus / Speex)
+		// ---------------------------------------------------------------------
+
 		/// <summary>
-		/// Reads Vorbis comments from an Ogg container (Vorbis or FLAC).
+		/// Reads tags from an Ogg container: Vorbis, FLAC, Opus, Speex.
 		/// Locates the identification header to detect the codec, then
 		/// reads the comment header packet and parses the Vorbis comment.
 		/// </summary>
@@ -1790,7 +1988,7 @@ namespace FLACfrontend {
 
 				// --- 1. Read first packet, get codec from identification header
 				array<Byte>^ firstPacket = nullptr;
-				int codec = 0; // 1 = Vorbis, 2 = FLAC
+				int codec = 0; // 1=Vorbis, 2=FLAC, 3=Opus, 4=Speex
 
 				if (!ReadOggPacket(fs, firstPacket, false))
 					return tags;
@@ -1811,6 +2009,22 @@ namespace FLACfrontend {
 					firstPacket[3] == 'A' && firstPacket[4] == 'C')
 				{
 					codec = 2;
+				}
+				else if (firstPacket->Length >= 8 &&
+					firstPacket[0] == 'O' && firstPacket[1] == 'p' &&
+					firstPacket[2] == 'u' && firstPacket[3] == 's' &&
+					firstPacket[4] == 'H' && firstPacket[5] == 'e' &&
+					firstPacket[6] == 'a' && firstPacket[7] == 'd')
+				{
+					codec = 3;
+				}
+				else if (firstPacket->Length >= 8 &&
+					firstPacket[0] == 'S' && firstPacket[1] == 'p' &&
+					firstPacket[2] == 'e' && firstPacket[3] == 'e' &&
+					firstPacket[4] == 'x' && firstPacket[5] == ' ' &&
+					firstPacket[6] == ' ' && firstPacket[7] == ' ')
+				{
+					codec = 4;
 				}
 				else
 				{
@@ -1835,11 +2049,8 @@ namespace FLACfrontend {
 						return tags;
 					payloadOffset = 7;
 				}
-				else // codec == 2, Ogg FLAC: \x84 (VORBIS_COMMENT + last flag) or \x04 (VORBIS_COMMENT)
+				else if (codec == 2)
 				{
-					// Ogg FLAC mapping: comment packet begins with 0x84 or 0x04
-					// (metadata block header for VORBIS_COMMENT), followed by a
-					// 3-byte length, then the Vorbis comment payload.
 					if (commentPacket[0] == 0x84 || commentPacket[0] == 0x04)
 					{
 						if (commentPacket->Length < 4)
@@ -1850,6 +2061,19 @@ namespace FLACfrontend {
 					{
 						return tags;
 					}
+				}
+				else if (codec == 3)
+				{
+					if (!(commentPacket[0] == 'O' && commentPacket[1] == 'p' &&
+						commentPacket[2] == 'u' && commentPacket[3] == 's' &&
+						commentPacket[4] == 'T' && commentPacket[5] == 'a' &&
+						commentPacket[6] == 'g' && commentPacket[7] == 's'))
+						return tags;
+					payloadOffset = 8;
+				}
+				else if (codec == 4)
+				{
+					payloadOffset = 0;
 				}
 
 				// --- 4. Extract the Vorbis comment payload into a standalone array
@@ -1863,7 +2087,6 @@ namespace FLACfrontend {
 			}
 			catch (Exception^)
 			{
-				// swallow
 			}
 			finally
 			{
@@ -1950,8 +2173,10 @@ namespace FLACfrontend {
 
 		/// <summary>
 		/// Parses a raw Vorbis comment block (vendor string + key=value pairs)
-		/// into the supplied dictionary. Keys are stored as-is (case preserved);
-		/// the dictionary itself is case-insensitive. First occurrence wins.
+		/// into the supplied dictionary. Vorbis keys are already in their
+		/// canonical form (TITLE, ARTIST, ALBUM, ...), so no mapping is done.
+		/// Keys are stored as-is; the dictionary is case-insensitive.
+		/// First occurrence wins.
 		/// </summary>
 		static void ParseVorbisComment(array<Byte>^ block, Dictionary<String^, String^>^ tags)
 		{
@@ -1997,8 +2222,740 @@ namespace FLACfrontend {
 			}
 		}
 
+		// ---------------------------------------------------------------------
+		//  4c. WAV (RIFF)
+		// ---------------------------------------------------------------------
+
+		/// <summary>
+		/// Reads tags from a RIFF WAVE file. Both 'LIST'/'INFO' and 'id3 '
+		/// chunks are read wherever they appear in the file. After parsing,
+		/// ID3v2 values override INFO values for the same key, because ID3
+		/// is usually richer (and is what MediaInfo shows first).
+		/// </summary>
+		static Dictionary<String^, String^>^ ReadWavTags(String^ filePath)
+		{
+			Dictionary<String^, String^>^ infoTags = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+			Dictionary<String^, String^>^ id3Tags = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+
+			FileStream^ fs = nullptr;
+			try
+			{
+				fs = OpenReadSafe(filePath);
+				if (fs == nullptr) return infoTags;
+
+				array<Byte>^ header = gcnew array<Byte>(12);
+				if (ReadExact(fs, header, 12) != 12)
+					return infoTags;
+
+				if (!(header[0] == 'R' && header[1] == 'I' &&
+					header[2] == 'F' && header[3] == 'F' &&
+					header[8] == 'W' && header[9] == 'A' &&
+					header[10] == 'V' && header[11] == 'E'))
+					return infoTags;
+
+				while (true)
+				{
+					array<Byte>^ chunkHeader = gcnew array<Byte>(8);
+					if (ReadExact(fs, chunkHeader, 8) != 8)
+						break;
+
+					// Sanity: chunkId must be printable ASCII. If not, the stream
+					// is desynchronised (typically because a previous chunk had a
+					// wrong size). Stop instead of reading garbage forever.
+					bool printable = true;
+					for (int i = 0; i < 4; i++)
+					{
+						Byte b = chunkHeader[i];
+						if (b < 0x20 || b > 0x7E) { printable = false; break; }
+					}
+					if (!printable) break;
+
+					String^ chunkId = gcnew String(gcnew array<wchar_t> {
+						(wchar_t)chunkHeader[0], (wchar_t)chunkHeader[1],
+							(wchar_t)chunkHeader[2], (wchar_t)chunkHeader[3]
+					});
+
+					// Read size as unsigned; the RIFF spec uses uint32.
+					unsigned int chunkSize = (unsigned int)ReadUInt32LE(chunkHeader, 4);
+
+					// Chunks larger than 2 GiB are impossible in practice and
+					// indicate a desynchronised stream. Bail out.
+					if (chunkSize > 0x7FFFFFFFu) break;
+
+					int pad = (int)(chunkSize & 1u);
+
+					if (chunkId == "LIST")
+					{
+						array<Byte>^ listType = gcnew array<Byte>(4);
+						if (ReadExact(fs, listType, 4) != 4)
+							break;
+
+						bool isInfo =
+							listType[0] == 'I' && listType[1] == 'N' &&
+							listType[2] == 'F' && listType[3] == 'O';
+
+						if (isInfo)
+						{
+							int remaining = (int)chunkSize - 4;
+							array<Byte>^ infoData = ReadBlock(fs, remaining);
+							if (infoData == nullptr) break;
+							ParseRiffInfoChunk(infoData, infoTags);
+						}
+						else
+						{
+							SkipBytes(fs, (int)chunkSize - 4);
+						}
+					}
+					else if (chunkId == "id3 " || chunkId == "ID3 ")
+					{
+						array<Byte>^ id3Data = ReadBlock(fs, (int)chunkSize);
+						if (id3Data == nullptr) break;
+						ParseId3v2(id3Data, id3Tags);
+					}
+					else if (chunkId == "bext")
+					{
+						// Broadcast Wave Format: fixed-layout binary struct, no
+						// user tags we care about. Skip.
+						SkipBytes(fs, (int)chunkSize);
+					}
+					else if (chunkId == "iXML")
+					{
+						// iXML metadata (UTF-8 XML). Some BWF recorders store
+						// track/project info here instead of LIST/INFO.
+						array<Byte>^ xmlData = ReadBlock(fs, (int)chunkSize);
+						if (xmlData == nullptr) break;
+						ParseIXml(xmlData, infoTags);
+					}
+					else if (chunkId == "axml")
+					{
+						// Adobe XMP: not used for tag display.
+						SkipBytes(fs, (int)chunkSize);
+					}
+					else
+					{
+						SkipBytes(fs, (int)chunkSize);
+					}
+
+					if (pad != 0) SkipBytes(fs, 1);
+				}
+			}
+			catch (Exception^)
+			{
+			}
+			finally
+			{
+				if (fs != nullptr) delete fs;
+			}
+
+			// ID3 tags override INFO tags for the same key.
+			for each (KeyValuePair<String^, String^> kv in id3Tags) {
+				infoTags[kv.Key] = kv.Value;
+			}
+			return infoTags;
+		}
+
+		/// <summary>
+		/// Parses a RIFF INFO chunk body into the tags dictionary,
+		/// mapping native FourCC names to Vorbis-comment keys.
+		/// INFO values are stored as null-terminated strings, traditionally
+		/// in the system codepage. Decoding prefers UTF-8 and falls back
+		/// to Windows-1252 (see DecodeAnsiOrUtf8).
+		/// </summary>
+		static void ParseRiffInfoChunk(array<Byte>^ data, Dictionary<String^, String^>^ tags)
+		{
+			int pos = 0;
+			while (pos + 8 <= data->Length)
+			{
+				String^ fourcc = gcnew String(gcnew array<wchar_t> {
+					(wchar_t)data[pos], (wchar_t)data[pos + 1],
+						(wchar_t)data[pos + 2], (wchar_t)data[pos + 3]
+				});
+
+				int size = ReadUInt32LE(data, pos + 4);
+				pos += 8;
+
+				if (size < 0 || pos + size > data->Length)
+					break;
+
+				// RIFF INFO strings are null-terminated. The size field may
+				// include the terminator and padding, so cut at the first NUL.
+				int valueLen = 0;
+				while (valueLen < size && data[pos + valueLen] != 0)
+					valueLen++;
+
+				if (valueLen > 0)
+				{
+					String^ value = DecodeAnsiOrUtf8(data, pos, valueLen)->Trim();
+					if (value->Length > 0)
+					{
+						String^ key = MapInfoFourCc(fourcc);
+						if (key != nullptr && !tags->ContainsKey(key))
+							tags->Add(key, value);
+					}
+				}
+
+				pos += size;
+				if ((size & 1) != 0) pos++; // chunk padding
+			}
+		}
+
+		/// <summary>
+		/// Maps a RIFF INFO FourCC name to its Vorbis-comment key equivalent.
+		/// Returns nullptr for unknown FourCCs.
+		///
+		/// IMPORTANT: callers MUST check for nullptr before passing the result
+		/// to Dictionary::ContainsKey / Dictionary::Add — those throw
+		/// ArgumentNullException on a null key.
+		/// </summary>
+		static String^ MapInfoFourCc(String^ fourcc)
+		{
+			// --- Standard RIFF INFO FourCCs ---
+			if (fourcc == "INAM") return L"TITLE";
+			if (fourcc == "IART") return L"ARTIST";
+			if (fourcc == "IPRD") return L"ALBUM";
+			if (fourcc == "ICRD") return L"DATE";
+			if (fourcc == "ITRK" || fourcc == "IPRT" || fourcc == "TRCK")
+				return L"TRACKNUMBER";
+			if (fourcc == "IGNR") return L"GENRE";
+			if (fourcc == "ICMT") return L"COMMENT";
+			if (fourcc == "ICOP") return L"COPYRIGHT";
+			if (fourcc == "IENG") return L"ENGINEER";
+			if (fourcc == "ISFT") return L"ENCODER";
+			if (fourcc == "ISBJ") return L"SUBJECT";
+			if (fourcc == "ISRC") return L"ISRC";        // recording code, not source
+			if (fourcc == "ITCH") return L"TECHNICIAN";
+			if (fourcc == "IMUS") return L"COMPOSER";
+			if (fourcc == "IBPM") return L"BPM";
+			if (fourcc == "IALB") return L"ALBUM";
+			if (fourcc == "ILNG") return L"LANGUAGE";
+			if (fourcc == "IDIT") return L"DATE";
+			if (fourcc == "ISRF") return L"SOURCE";
+
+			// --- Non-standard FourCCs written by iTunes / MediaMonkey / dBpoweramp ---
+			if (fourcc == "TSO2")          return L"ALBUMARTIST";
+			if (fourcc == "TSOA")          return L"ALBUMSORT";
+			if (fourcc == "TSOP")          return L"ARTISTSORT";
+			if (fourcc == "TSOT")          return L"TITLESORT";
+			if (fourcc == "TSOC")          return L"COMPOSERSORT";
+			if (fourcc == "TMED")          return L"MEDIA";
+			if (fourcc == "COUNTRY")       return L"COUNTRY";
+			if (fourcc == "CATALOGNUMBER") return L"CATALOGNUMBER";
+			if (fourcc == "URL")           return L"URL";
+			if (fourcc == "IPUB")          return L"PUBLISHER";
+			if (fourcc == "ICMS")          return L"COMMISSIONER";
+			if (fourcc == "IKEY")          return L"KEYWORDS";
+			if (fourcc == "ISGN")          return L"GENRE";
+			if (fourcc == "TIT1")          return L"GROUPING";
+			if (fourcc == "TIT3")          return L"SUBTITLE";
+			if (fourcc == "TRSN")          return L"RADIOSTATION";
+			if (fourcc == "TRSO")          return L"RADIOSTATIONOWNER";
+			if (fourcc == "IRTD")          return L"RATING";
+
+			return nullptr;
+		}
+
+		/// <summary>
+		/// Minimal iXML (BWF) reader: extracts a few well-known elements
+		/// (<TRACK><NAME>, <PROJECT>, <NOTE>, <SCENE>, <TAKE>,
+		/// <SPEED><TIMECODE_RATE>) and maps them to Vorbis-style keys.
+		/// Full iXML is XML; we use regex to stay dependency-light and
+		/// avoid pulling System::Xml into every tag read.
+		/// Values already present in the dictionary are not overwritten.
+		/// </summary>
+		static void ParseIXml(array<Byte>^ data, Dictionary<String^, String^>^ tags)
+		{
+			if (data == nullptr || data->Length == 0) return;
+
+			String^ xml = DecodeAnsiOrUtf8(data, 0, data->Length);
+			if (String::IsNullOrEmpty(xml)) return;
+
+			Match^ m;
+
+			m = Regex::Match(xml, L"<TRACK\\b[^>]*>.*?<NAME>([^<]*)</NAME>",
+				RegexOptions::IgnoreCase | RegexOptions::Singleline);
+			if (m->Success && !tags->ContainsKey(L"TITLE"))
+			{
+				String^ v = m->Groups[1]->Value->Trim();
+				if (v->Length > 0) tags->Add(L"TITLE", v);
+			}
+
+			m = Regex::Match(xml, L"<PROJECT>([^<]*)</PROJECT>", RegexOptions::IgnoreCase);
+			if (m->Success && !tags->ContainsKey(L"ALBUM"))
+			{
+				String^ v = m->Groups[1]->Value->Trim();
+				if (v->Length > 0) tags->Add(L"ALBUM", v);
+			}
+
+			m = Regex::Match(xml, L"<NOTE>([^<]*)</NOTE>", RegexOptions::IgnoreCase);
+			if (m->Success && !tags->ContainsKey(L"COMMENT"))
+			{
+				String^ v = m->Groups[1]->Value->Trim();
+				if (v->Length > 0) tags->Add(L"COMMENT", v);
+			}
+
+			m = Regex::Match(xml, L"<SCENE>([^<]*)</SCENE>", RegexOptions::IgnoreCase);
+			if (m->Success && !tags->ContainsKey(L"SCENE"))
+			{
+				String^ v = m->Groups[1]->Value->Trim();
+				if (v->Length > 0) tags->Add(L"SCENE", v);
+			}
+
+			m = Regex::Match(xml, L"<TAKE>([^<]*)</TAKE>", RegexOptions::IgnoreCase);
+			if (m->Success && !tags->ContainsKey(L"TAKE"))
+			{
+				String^ v = m->Groups[1]->Value->Trim();
+				if (v->Length > 0) tags->Add(L"TAKE", v);
+			}
+
+			m = Regex::Match(xml, L"<SPEED>\\s*<TIMECODE_RATE>([^<]*)</TIMECODE_RATE>",
+				RegexOptions::IgnoreCase);
+			if (m->Success && !tags->ContainsKey(L"TIMECODE_RATE"))
+			{
+				String^ v = m->Groups[1]->Value->Trim();
+				if (v->Length > 0) tags->Add(L"TIMECODE_RATE", v);
+			}
+		}
+
+		// ---------------------------------------------------------------------
+		//  4d. AIFF
+		// ---------------------------------------------------------------------
+
+		/// <summary>
+		/// Reads tags from an AIFF/AIFC file. Sources:
+		///   1. Native NAME/AUTH/ANNO/(c) chunks (mapped to Vorbis keys)
+		///   2. ID3 chunk (read wherever it appears; overrides native values
+		///      for the same key)
+		/// AIFF chunks are big-endian.
+		/// </summary>
+		static Dictionary<String^, String^>^ ReadAiffTags(String^ filePath)
+		{
+			Dictionary<String^, String^>^ nativeTags = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+			Dictionary<String^, String^>^ id3Tags = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+
+			FileStream^ fs = nullptr;
+			try
+			{
+				fs = OpenReadSafe(filePath);
+				if (fs == nullptr) return nativeTags;
+
+				array<Byte>^ header = gcnew array<Byte>(12);
+				if (ReadExact(fs, header, 12) != 12)
+					return nativeTags;
+
+				if (!(header[0] == 'F' && header[1] == 'O' &&
+					header[2] == 'R' && header[3] == 'M' &&
+					header[8] == 'A' && header[9] == 'I' &&
+					header[10] == 'F' && header[11] == 'F') &&
+					!(header[8] == 'A' && header[9] == 'I' &&
+						header[10] == 'F' && header[11] == 'C'))
+					return nativeTags;
+
+				while (true)
+				{
+					array<Byte>^ chunkHeader = gcnew array<Byte>(8);
+					if (ReadExact(fs, chunkHeader, 8) != 8)
+						break;
+
+					String^ chunkId = gcnew String(gcnew array<wchar_t> {
+						(wchar_t)chunkHeader[0], (wchar_t)chunkHeader[1],
+							(wchar_t)chunkHeader[2], (wchar_t)chunkHeader[3]
+					});
+
+					unsigned int chunkSize = ReadUInt32BE(chunkHeader, 4);
+					int pad = (int)(chunkSize & 1);
+
+					if (chunkId == "NAME" || chunkId == "AUTH" || chunkId == "ANNO")
+					{
+						array<Byte>^ data = ReadBlock(fs, (int)chunkSize);
+						if (data == nullptr) break;
+
+						int valueLen = data->Length;
+						while (valueLen > 0 && data[valueLen - 1] == 0) valueLen--;
+						if (valueLen > 0)
+						{
+							String^ value = DecodeAnsiOrUtf8(data, 0, valueLen)->Trim();
+							if (value->Length > 0)
+							{
+								String^ key =
+									chunkId == "NAME" ? L"TITLE" :
+									chunkId == "AUTH" ? L"ARTIST" :
+									L"COMMENT";
+								if (!nativeTags->ContainsKey(key))
+									nativeTags->Add(key, value);
+							}
+						}
+					}
+					else if (chunkId == "(c) ")
+					{
+						array<Byte>^ data = ReadBlock(fs, (int)chunkSize);
+						if (data == nullptr) break;
+						int valueLen = data->Length;
+						while (valueLen > 0 && data[valueLen - 1] == 0) valueLen--;
+						if (valueLen > 0)
+						{
+							String^ value = DecodeAnsiOrUtf8(data, 0, valueLen)->Trim();
+							if (value->Length > 0 && !nativeTags->ContainsKey(L"COPYRIGHT"))
+								nativeTags->Add(L"COPYRIGHT", value);
+						}
+					}
+					else if (chunkId == "ID3 " || chunkId == "id3 ")
+					{
+						array<Byte>^ data = ReadBlock(fs, (int)chunkSize);
+						if (data == nullptr) break;
+						ParseId3v2(data, id3Tags);
+					}
+					else
+					{
+						SkipBytes(fs, (int)chunkSize);
+					}
+
+					if (pad != 0) SkipBytes(fs, pad);
+				}
+			}
+			catch (Exception^)
+			{
+			}
+			finally
+			{
+				if (fs != nullptr) delete fs;
+			}
+
+			for each (KeyValuePair<String^, String^> kv in id3Tags) {
+				nativeTags[kv.Key] = kv.Value;
+			}
+			return nativeTags;
+		}
+
+		// ---------------------------------------------------------------------
+		//  4e. W64 (Sony Wave64)
+		// ---------------------------------------------------------------------
+
+		// RIFF / Wave64 chunk GUIDs (16 bytes each). Wave64 reuses the same
+		// payload layout as RIFF but with GUID chunk IDs and 64-bit sizes.
+		static array<Byte>^ GuidRiff() { return gcnew array<Byte>{ 0x72, 0x69, 0x66, 0x66, 0x2E, 0x91, 0xCF, 0x11, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00 }; }
+		static array<Byte>^ GuidWave() { return gcnew array<Byte>{ 0x77, 0x61, 0x76, 0x65, 0xF3, 0xAC, 0xD3, 0x11, 0x8C, 0xD1, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A }; }
+		static array<Byte>^ GuidList() { return gcnew array<Byte>{ 0x6C, 0x69, 0x73, 0x74, 0x2E, 0x91, 0xCF, 0x11, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00 }; }
+		static array<Byte>^ GuidInfo() { return gcnew array<Byte>{ 0x69, 0x6E, 0x66, 0x6F, 0x2E, 0x91, 0xCF, 0x11, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00 }; }
+		static array<Byte>^ GuidId3() { return gcnew array<Byte>{ 0x69, 0x64, 0x33, 0x20, 0x2E, 0x91, 0xCF, 0x11, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00 }; }
+
+		static bool BytesEqual(array<Byte>^ a, int aOff, array<Byte>^ b, int len)
+		{
+			for (int i = 0; i < len; i++)
+				if (a[aOff + i] != b[i]) return false;
+			return true;
+		}
+
+		/// <summary>
+		/// Reads tags from a Sony Wave64 file. Wave64 stores chunks with a
+		/// 16-byte GUID and a 64-bit size (which includes the 24-byte header).
+		/// We look for the same LIST/INFO and id3 chunks as RIFF WAV. Because
+		/// Wave64 LIST/INFO payloads use the same FourCC layout as RIFF,
+		/// ParseRiffInfoChunk() is reused unchanged.
+		/// </summary>
+		static Dictionary<String^, String^>^ ReadW64Tags(String^ filePath)
+		{
+			Dictionary<String^, String^>^ infoTags = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+			Dictionary<String^, String^>^ id3Tags = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+
+			FileStream^ fs = nullptr;
+			try
+			{
+				fs = OpenReadSafe(filePath);
+				if (fs == nullptr) return infoTags;
+
+				// Wave64 header: 'riff' GUID (16) + size (8) + 'wave' GUID (16).
+				array<Byte>^ riffHeader = gcnew array<Byte>(40);
+				if (ReadExact(fs, riffHeader, 40) != 40)
+					return infoTags;
+
+				if (!BytesEqual(riffHeader, 0, GuidRiff(), 16))
+					return infoTags;
+				if (!BytesEqual(riffHeader, 24, GuidWave(), 16))
+					return infoTags;
+
+				while (true)
+				{
+					array<Byte>^ chunkHeader = gcnew array<Byte>(24);
+					if (ReadExact(fs, chunkHeader, 24) != 24)
+						break;
+
+					unsigned __int64 chunkSize = ReadUInt64LE(chunkHeader, 16);
+					if (chunkSize < 24) break;
+					int payloadSize = (int)(chunkSize - 24);
+
+					if (BytesEqual(chunkHeader, 0, GuidList(), 16))
+					{
+						array<Byte>^ listType = gcnew array<Byte>(16);
+						if (ReadExact(fs, listType, 16) != 16)
+							break;
+
+						if (BytesEqual(listType, 0, GuidInfo(), 16))
+						{
+							int remaining = payloadSize - 16;
+							array<Byte>^ infoData = ReadBlock(fs, remaining);
+							if (infoData == nullptr) break;
+							ParseRiffInfoChunk(infoData, infoTags);
+						}
+						else
+						{
+							SkipBytes(fs, payloadSize - 16);
+						}
+					}
+					else if (BytesEqual(chunkHeader, 0, GuidId3(), 16))
+					{
+						array<Byte>^ data = ReadBlock(fs, payloadSize);
+						if (data == nullptr) break;
+						ParseId3v2(data, id3Tags);
+					}
+					else
+					{
+						SkipBytes(fs, payloadSize);
+					}
+				}
+			}
+			catch (Exception^)
+			{
+			}
+			finally
+			{
+				if (fs != nullptr) delete fs;
+			}
+
+			for each (KeyValuePair<String^, String^> kv in id3Tags) {
+				infoTags[kv.Key] = kv.Value;
+			}
+			return infoTags;
+		}
+
+		// ---------------------------------------------------------------------
+		//  4f. ID3v2 (shared by WAV / AIFF / W64)
+		// ---------------------------------------------------------------------
+
+		/// <summary>
+		/// Minimal ID3v2.2 / v2.3 / v2.4 parser. Supports uncompressed,
+		/// unencrypted text frames (T***) and COMM/USLT. Unknown frames are
+		/// skipped.
+		///
+		/// Limitations: unsynchronisation is NOT undone and the v2.4 footer
+		/// flag is ignored. Both are rare in WAV/AIFF/W64 tags and would only
+		/// affect files written by unusual tools.
+		/// </summary>
+		static void ParseId3v2(array<Byte>^ data, Dictionary<String^, String^>^ tags)
+		{
+			if (data == nullptr || data->Length < 10) return;
+			if (data[0] != 'I' || data[1] != 'D' || data[2] != '3') return;
+
+			Byte version = data[3];
+			if (version < 2 || version > 4) return;
+
+			Byte flags = data[5];
+
+			// 28-bit synchsafe tag size (excluding the 10-byte header).
+			int tagSize =
+				((int)(data[6] & 0x7F) << 21) |
+				((int)(data[7] & 0x7F) << 14) |
+				((int)(data[8] & 0x7F) << 7) |
+				((int)(data[9] & 0x7F));
+
+			int totalSize = tagSize + 10;
+			if (totalSize > data->Length) totalSize = data->Length;
+
+			int pos = 10;
+
+			// Extended header.
+			if ((flags & 0x40) != 0 && version >= 3)
+			{
+				if (pos + 4 > totalSize) return;
+				int extSize = version == 4
+					? (((int)(data[pos] & 0x7F) << 21) |
+						((int)(data[pos + 1] & 0x7F) << 14) |
+						((int)(data[pos + 2] & 0x7F) << 7) |
+						((int)(data[pos + 3] & 0x7F)))
+					: (((int)data[pos] << 24) | ((int)data[pos + 1] << 16) |
+						((int)data[pos + 2] << 8) | (int)data[pos + 3]);
+				pos += (version == 4) ? extSize : (extSize + 4);
+			}
+
+			int headerLen = (version == 2) ? 6 : 10;
+
+			while (pos + headerLen <= totalSize)
+			{
+				String^ frameId;
+				int frameSize;
+
+				if (version == 2)
+				{
+					frameId = gcnew String(gcnew array<wchar_t> {
+						(wchar_t)data[pos], (wchar_t)data[pos + 1], (wchar_t)data[pos + 2]
+					});
+					frameSize =
+						((int)data[pos + 3] << 16) |
+						((int)data[pos + 4] << 8) |
+						(int)data[pos + 5];
+				}
+				else
+				{
+					frameId = gcnew String(gcnew array<wchar_t> {
+						(wchar_t)data[pos], (wchar_t)data[pos + 1],
+							(wchar_t)data[pos + 2], (wchar_t)data[pos + 3]
+					});
+					frameSize = version == 4
+						? (((int)(data[pos + 4] & 0x7F) << 21) |
+							((int)(data[pos + 5] & 0x7F) << 14) |
+							((int)(data[pos + 6] & 0x7F) << 7) |
+							((int)(data[pos + 7] & 0x7F)))
+						: (((int)data[pos + 4] << 24) | ((int)data[pos + 5] << 16) |
+							((int)data[pos + 6] << 8) | (int)data[pos + 7]);
+				}
+
+				if (frameId->Length == 0 || frameId[0] == '\0') break;
+				if (frameSize <= 0 || pos + headerLen + frameSize > totalSize) break;
+
+				int dataOff = pos + headerLen;
+
+				// Skip compressed / encrypted frames (v2.3 / v2.4 only).
+				bool skip = false;
+				if (version >= 3)
+				{
+					Byte frameFlags2 = data[pos + 9];
+					if ((frameFlags2 & 0x04) != 0) skip = true; // encryption
+					if ((frameFlags2 & 0x08) != 0) skip = true; // compression
+				}
+
+				// Map the frame ID to a Vorbis key FIRST. Unknown frames (TXXX,
+				// APIC, PRIV, ...) yield nullptr and must be skipped BEFORE any
+				// dictionary lookup, because Dictionary::ContainsKey(nullptr)
+				// throws ArgumentNullException.
+				String^ mappedKey = MapId3FrameToVorbisKey(frameId);
+
+				if (!skip && mappedKey != nullptr && !tags->ContainsKey(mappedKey))
+				{
+					String^ value = ExtractId3Text(version, frameId, data, dataOff, frameSize);
+					if (!String::IsNullOrEmpty(value))
+						tags[mappedKey] = value;
+				}
+
+				pos = dataOff + frameSize;
+			}
+		}
+
+		/// <summary>
+		/// Maps an ID3v2 frame ID (TIT2, TPE1, ...) to its Vorbis-comment key.
+		/// Supports v2.2 (3-char), v2.3/v2.4 (4-char) and the non-standard
+		/// iTunes / MediaMonkey frames (TSO2, TMED, ...).
+		/// Returns nullptr for unknown frames.
+		///
+		/// IMPORTANT: callers MUST check for nullptr before using the result
+		/// as a dictionary key (ContainsKey / Add throw ArgumentNullException).
+		/// </summary>
+		static String^ MapId3FrameToVorbisKey(String^ frameId)
+		{
+			// --- v2.3 / v2.4 text frames ---
+			if (frameId == "TIT2") return L"TITLE";
+			if (frameId == "TPE1") return L"ARTIST";
+			if (frameId == "TPE2") return L"ALBUMARTIST";
+			if (frameId == "TALB") return L"ALBUM";
+			if (frameId == "TYER" || frameId == "TDRC" || frameId == "TDOR") return L"DATE";
+			if (frameId == "TRCK") return L"TRACKNUMBER";
+			if (frameId == "TPOS") return L"DISCNUMBER";
+			if (frameId == "TCON") return L"GENRE";
+			if (frameId == "TCOM") return L"COMPOSER";
+			if (frameId == "TENC") return L"ENCODER";
+			if (frameId == "TSSE") return L"ENCODERSETTINGS";
+			if (frameId == "TBPM") return L"BPM";
+			if (frameId == "TPUB") return L"PUBLISHER";
+			if (frameId == "TCOP") return L"COPYRIGHT";
+			if (frameId == "TLAN") return L"LANGUAGE";
+			if (frameId == "TEXT") return L"LYRICIST";
+			if (frameId == "TIT1") return L"GROUPING";
+			if (frameId == "TIT3") return L"SUBTITLE";
+			if (frameId == "TKEY") return L"KEY";
+			if (frameId == "TSRC") return L"ISRC";
+			if (frameId == "TOAL") return L"ORIGINALALBUM";
+			if (frameId == "TOPE") return L"ORIGINALARTIST";
+			if (frameId == "TORY") return L"ORIGINALYEAR";
+
+			// --- v2.2 text frames (same meaning, 3-character IDs) ---
+			if (frameId == "TT2") return L"TITLE";
+			if (frameId == "TP1") return L"ARTIST";
+			if (frameId == "TP2") return L"ALBUMARTIST";
+			if (frameId == "TAL") return L"ALBUM";
+			if (frameId == "TYE") return L"DATE";
+			if (frameId == "TRK") return L"TRACKNUMBER";
+			if (frameId == "TPA") return L"DISCNUMBER";
+			if (frameId == "TCO") return L"GENRE";
+			if (frameId == "TCM") return L"COMPOSER";
+			if (frameId == "TEN") return L"ENCODER";
+			if (frameId == "TSS") return L"ENCODERSETTINGS";
+			if (frameId == "TBP") return L"BPM";
+			if (frameId == "TPB") return L"PUBLISHER";
+			if (frameId == "TCR") return L"COPYRIGHT";
+			if (frameId == "TLA") return L"LANGUAGE";
+			if (frameId == "TXT") return L"LYRICIST";
+			if (frameId == "TT1") return L"GROUPING";
+			if (frameId == "TT3") return L"SUBTITLE";
+
+			// --- Non-standard frames (iTunes / MediaMonkey) ---
+			if (frameId == "TSO2") return L"ALBUMARTIST";
+			if (frameId == "TSOA") return L"ALBUMSORT";
+			if (frameId == "TSOP") return L"ARTISTSORT";
+			if (frameId == "TSOT") return L"TITLESORT";
+			if (frameId == "TSOC") return L"COMPOSERSORT";
+			if (frameId == "TMED") return L"MEDIA";
+			if (frameId == "TRSN") return L"RADIOSTATION";
+			if (frameId == "TRSO") return L"RADIOSTATIONOWNER";
+
+			// --- Non-text frames ---
+			if (frameId == "COMM") return L"COMMENT";
+			if (frameId == "COM")  return L"COMMENT";
+			if (frameId == "USLT") return L"LYRICS";
+			if (frameId == "ULT")  return L"LYRICS";
+
+			return nullptr;
+		}
+
+		/// <summary>
+		/// Extracts a text value from an ID3v2 text frame. The first byte is
+		/// the encoding: 0=Latin1, 1=UTF-16 BOM, 2=UTF-16 BE (no BOM), 3=UTF-8.
+		/// For COMM/USLT the value is at the end after language and description.
+		/// </summary>
+		static String^ ExtractId3Text(Byte version, String^ frameId, array<Byte>^ data, int offset, int size)
+		{
+			if (size <= 0 || offset + size > data->Length) return nullptr;
+			if (!frameId->StartsWith(L"T") && frameId != "COMM" && frameId != "COM" &&
+				frameId != "USLT" && frameId != "ULT")
+				return nullptr;
+
+			Byte enc = data[offset];
+			int pos = offset + 1;
+
+			if (frameId == "COMM" || frameId == "COM" || frameId == "USLT" || frameId == "ULT")
+			{
+				// language(3) + description(null-terminated) + text
+				if (pos + 3 > offset + size) return nullptr;
+				pos += 3;
+
+				// Skip description.
+				if (enc == 0 || enc == 3)
+				{
+					while (pos < offset + size && data[pos] != 0) pos++;
+					if (pos < offset + size) pos++;
+				}
+				else
+				{
+					while (pos + 1 < offset + size &&
+						!(data[pos] == 0 && data[pos + 1] == 0))
+						pos += 2;
+					pos += 2;
+				}
+			}
+
+			if (pos > offset + size) return nullptr;
+			return DecodeId3Text(data, pos, offset + size - pos, enc);
+		}
+
 		// =====================================================================
-		//  PRIVATE - TAG & ALBUM LOGIC HELPERS
+		//  PRIVATE - 5. ALBUM GROUPING HELPERS
 		// =====================================================================
 
 		/// <summary>
@@ -2149,9 +3106,14 @@ namespace FLACfrontend {
 		/// <summary>
 		/// Builds a stable fingerprint of a disc based on the audio stream
 		/// parameters of its files: (SampleRate, BitsPerSample, TotalSamples).
-		/// The files are ordered by TRACKNUMBER (normalized and compared with
-		/// natural sort, so "2" &lt; "10"), otherwise by file name.
-		/// Non-FLAC files contribute "?" to the fingerprint.
+		/// The files are ordered by TRACKNUMBER (normalized, natural sort),
+		/// otherwise by file name.
+		///
+		/// The fingerprint is only meaningful for files that contain a native
+		/// FLAC STREAMINFO block. Anything else (WAV, AIFF, W64, Ogg FLAC)
+		/// contributes "?" to the fingerprint, so two different non-FLAC discs
+		/// will collide. This is intentional: the fingerprint exists only to
+		/// distinguish sibling folder copies of native FLAC discs.
 		/// </summary>
 		static String^ BuildDiscSignature(List<String^>^ files, Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
 		{
@@ -2214,7 +3176,7 @@ namespace FLACfrontend {
 		}
 
 		// =====================================================================
-		//  PRIVATE HELPERS - PARALLEL TAG READING
+		//  PRIVATE - 6. PARALLEL TAG READING
 		// =====================================================================
 
 		// Shared state of the current parallel tag-read batch. TagReader is driven
