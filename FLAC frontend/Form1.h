@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 // 1. Core Win32 first: shell headers depend on its types (HRESULT, GUID, IUnknown, etc.)
+#include <crtdefs.h>
 #include <windows.h>
 
 // 2. Undefine BCL-colliding macros before pulling in managed headers
@@ -26,7 +27,6 @@
 #include "Preferences.h"
 #include "TagReader.h"
 #include "TagViewer.h"
-#include <crtdefs.h>
 
 namespace FLACfrontend {
 
@@ -308,8 +308,8 @@ namespace FLACfrontend {
 			// 
 			// dlgAddFile
 			// 
-			this->dlgAddFile->Filter = L"Supported Files|*.wav;*.flac;*.ogg;*.oga;*.aif;*.aiff;*.w64;*.raw|FLAC files|*.flac|Unc"
-				L"ompressed files|*.wav;*.w64;*.aif;*.aiff;*.raw|OGG Files|*.ogg;*.oga";
+			this->dlgAddFile->Filter = L"Supported Files|*.wav;*.flac;*.ogg;*.oga;*.aif;*.aiff;*.w64;*.raw|FLAC files|*.fl"
+				L"ac|Uncompressed files|*.wav;*.w64;*.aif;*.aiff;*.raw|OGG Files|*.ogg;*.oga";
 			this->dlgAddFile->Multiselect = true;
 			this->dlgAddFile->RestoreDirectory = true;
 			this->dlgAddFile->FileOk += gcnew System::ComponentModel::CancelEventHandler(this, &Form1::dlgAddFile_FileOk);
