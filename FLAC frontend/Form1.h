@@ -26,6 +26,7 @@
 #include "Preferences.h"
 #include "TagReader.h"
 #include "TagViewer.h"
+#include <crtdefs.h>
 
 namespace FLACfrontend {
 
@@ -1674,15 +1675,39 @@ namespace FLACfrontend {
 
 	private: System::Void btnEncode_Click(System::Object^ sender, System::EventArgs^ e)
 	{
+		// === 1. Early exit checks ===
+		int numberOfFiles = lstFiles->Items->Count;
+		if (numberOfFiles == 0) {
+			return;
+		}
+
+		if (chkReplayGain->Checked == true && chkOggFlac->Checked == true) {
+			MessageBox::Show(
+				"Adding ReplayGain to OGG-FLAC files is currently not supported",
+				"No ReplayGain with Ogg",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Error);
+			return;
+		}
+
+		if (checkCuesheet->Checked == true && !String::IsNullOrEmpty(txtCuesheet->Text) && numberOfFiles > 1) {
+			MessageBox::Show(
+				"Cuesheet can only be embedded into a single file. "
+				"Please keep one audio file in the list.",
+				"Cuesheet requires single file",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Warning);
+			return;
+		}
+
+		// === 2. Tool paths and constants ===
 		String^ command = "tools/flac.exe";
 		String^ args = "";
 		String^ ext = ".flac";
-		COORD c = { 80, 8000 };
-		int numberOfFiles = lstFiles->Items->Count;
-		const int MAX_CMD_LENGTH = 32500; // Real Windows CreateProcess limitation is 32767, but for safe or unexpected behavior it is set to 32500
+		COORD consoleSize = { 80, 8000 };
+		const int MAX_CMD_LENGTH = 32500; // Real CreateProcess limit is 32767; 32500 leaves headroom.
 		bool isCustomOutputDir = (txtOutputDirectory->Text != "<< Same as input directory >>");
 
-		// Full paths to the tools (used to compute exact command-line lengths).
 		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
 		String^ metaflacExePath = Path::GetFullPath("tools/metaflac.exe");
 		int flacExePrefixLen = flacExePath->Length + 3;
@@ -1697,22 +1722,7 @@ namespace FLACfrontend {
 			metaArgsPrefix = "--add-replay-gain ";
 		}
 
-		// === Early exit checks ===
-		if (numberOfFiles == 0) {
-			return;
-		}
-
-		if (chkReplayGain->Checked == true && chkOggFlac->Checked == true) {
-			MessageBox::Show("Adding ReplayGain to OGG-FLAC files is currently not supported", "No ReplayGain with Ogg", MessageBoxButtons::OK, MessageBoxIcon::Error);
-			return;
-		}
-
-		if (checkCuesheet->Checked == true && !String::IsNullOrEmpty(txtCuesheet->Text) && numberOfFiles > 1) {
-			MessageBox::Show("Cuesheet can only be embedded into a single file. Please keep one audio file in the list.", "Cuesheet requires single file", MessageBoxButtons::OK, MessageBoxIcon::Warning);
-			return;
-		}
-
-		// === Build command-line arguments ===
+		// === 3. Build command-line arguments ===
 		args += "-" + tbLevel->Value.ToString() + " ";
 		if (chkVerify->Checked == true) args += "-V ";
 		if (checkBoxOptionE->Checked == true) args += "-e ";
@@ -1764,11 +1774,10 @@ namespace FLACfrontend {
 			}
 		}
 
-		// Collect files
+		// === 4. Collect and deduplicate files ===
 		List<String^>^ fileList = gcnew List<String^>();
 		Dictionary<String^, bool>^ seenFiles = gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
 		for each (String ^ filePath in lstFiles->Items) {
-			// Deduplicate
 			if (seenFiles->ContainsKey(filePath)) {
 				continue;
 			}
@@ -1776,29 +1785,25 @@ namespace FLACfrontend {
 			fileList->Add(filePath);
 		}
 
-		// Check if we have any files
 		if (fileList->Count == 0) {
 			MessageBox::Show(
 				"No files in the list to process.",
 				"No files",
 				MessageBoxButtons::OK,
-				MessageBoxIcon::Information
-			);
+				MessageBoxIcon::Information);
 			return;
 		}
 
 		// Apply the parallel tag reading preference for tag grouping and preview.
 		TagReader::UseParallelTagReading = this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked;
 
-		// Group files (only needed when Album Gain is requested)
+		// === 5. Group files (only needed when Album Gain is requested) ===
 		Dictionary<String^, List<String^>^>^ albumGroups =
 			gcnew Dictionary<String^, List<String^>^>();
 
-		// Grouping result (used both for the actual grouping and for the preview report).
 		AlbumGroupingResult^ grouping = nullptr;
 
-		if (needAlbumGain)
-		{
+		if (needAlbumGain) {
 			if (useListGrouping) {
 				grouping = TagReader::GroupByList(fileList);
 			}
@@ -1811,11 +1816,19 @@ namespace FLACfrontend {
 			albumGroups = grouping->Groups;
 		}
 		else {
-			// NO ALBUM GAIN: Just one big batch for processing efficiency
+			// No Album Gain: one big batch for processing efficiency.
 			albumGroups["<Batch>"] = fileList;
 		}
 
-		// Build output paths with conflict detection
+		// === 6. Precompute output paths and detect conflicts ===
+		//
+		// The conflict key is the PreparePathForIo-normalized output path:
+		//   - adds "\\?\" prefix (so long paths work),
+		//   - keeps trailing spaces and dots (so "1.flac " and "1.flac" are
+		//     different keys unless they refer to the same physical file after
+		//     Win32 path parsing).
+		// The dictionary itself is OrdinalIgnoreCase, so "1.FLAC" and "1.flac"
+		// collide — which is what we want on Windows.
 		Dictionary<String^, String^>^ outputPaths =
 			gcnew Dictionary<String^, String^>();
 		Dictionary<String^, List<String^>^>^ pathConflicts =
@@ -1833,11 +1846,22 @@ namespace FLACfrontend {
 
 			outputPaths[filePath] = outputPath;
 
-			if (!pathConflicts->ContainsKey(outputPath))
-				pathConflicts->Add(outputPath, gcnew List<String^>());
-			pathConflicts[outputPath]->Add(filePath);
+			String^ conflictKey = TagReader::PreparePathForIo(outputPath);
+
+			if (!pathConflicts->ContainsKey(conflictKey)) {
+				pathConflicts->Add(conflictKey, gcnew List<String^>());
+			}
+			pathConflicts[conflictKey]->Add(filePath);
 		}
 
+		// === 7. Report file-name conflicts ===
+		//
+		// The check runs regardless of output directory and regardless of
+		// ReplayGain. Both "1.wav" + "1.flac" in one folder and
+		// "Album1\01.flac" + "Album2\01.flac" in a shared output folder map
+		// to the same output name and would silently overwrite each other.
+		// ReplayGain only affects the wording of the message, not the fact
+		// that the check runs.
 		bool hasConflicts = false;
 		System::Text::StringBuilder^ conflictList = gcnew System::Text::StringBuilder();
 		for each (KeyValuePair<String^, List<String^>^> entry in pathConflicts) {
@@ -1851,28 +1875,46 @@ namespace FLACfrontend {
 		}
 
 		bool skipAlbumGain = false;
-		if (hasConflicts && isCustomOutputDir && needAlbumGain) {
-			System::Windows::Forms::DialogResult result = MessageBox::Show(
-				"File name conflicts detected in the output directory:\r\n\r\n" +
-				conflictList->ToString() +
-				"\r\nFiles from different albums would overwrite each other.\r\n"
-				"Album ReplayGain cannot be calculated correctly for overwritten files.\r\n\r\n"
-				"Click YES to continue WITHOUT Album Gain (Track Gain only).\r\n"
-				"Click NO to cancel the operation and fix the conflicts manually.",
-				"File name conflicts detected",
-				MessageBoxButtons::YesNo,
-				MessageBoxIcon::Warning);
+		if (hasConflicts) {
+			System::Windows::Forms::DialogResult dialogResult;
 
-			if (result == System::Windows::Forms::DialogResult::No) {
-				return;
-			}
-			else {
+			if (needAlbumGain) {
+				dialogResult = MessageBox::Show(
+					"File name conflicts detected:\r\n\r\n" +
+					conflictList->ToString() +
+					"\r\nThese files map to the same output name and would overwrite each other.\r\n"
+					"Album ReplayGain cannot be calculated correctly for overwritten files.\r\n\r\n"
+					"Click YES to continue WITHOUT Album Gain (Track Gain only).\r\n"
+					"Click NO to cancel the operation and fix the conflicts manually.",
+					"File name conflicts detected",
+					MessageBoxButtons::YesNo,
+					MessageBoxIcon::Warning);
+
+				if (dialogResult == System::Windows::Forms::DialogResult::No) {
+					return;
+				}
 				skipAlbumGain = true;
 				needAlbumGain = false;
 			}
+			else {
+				dialogResult = MessageBox::Show(
+					"File name conflicts detected:\r\n\r\n" +
+					conflictList->ToString() +
+					"\r\nThese files map to the same output name and would overwrite each other.\r\n"
+					"Only the last encoded file of each group would remain.\r\n\r\n"
+					"Click YES to continue and overwrite the earlier files.\r\n"
+					"Click NO to cancel the operation and fix the conflicts manually.",
+					"File name conflicts detected",
+					MessageBoxButtons::YesNo,
+					MessageBoxIcon::Warning);
+
+				if (dialogResult != System::Windows::Forms::DialogResult::Yes) {
+					return;
+				}
+			}
 		}
 
-		// === STEP 5: Pre-flight check for each group ===
+		// === 8. Pre-flight check for Album Gain groups ===
 		List<String^>^ skippedAlbumGainGroups = gcnew List<String^>();
 		Dictionary<String^, bool>^ flacHandlesAlbumGain = gcnew Dictionary<String^, bool>();
 
@@ -1913,35 +1955,34 @@ namespace FLACfrontend {
 			}
 
 			if (anyTooLong) {
-				System::Windows::Forms::DialogResult result = MessageBox::Show(
+				System::Windows::Forms::DialogResult dialogResult = MessageBox::Show(
 					"Album ReplayGain cannot be calculated for the following groups:\r\n\r\n" +
 					groupList->ToString() +
-					"\r\nBoth flac and metaflac command lines exceed the Windows command-line limit.\r\n\r\n" +
-					"All files of an album must be passed in a single command for Album Gain.\r\n" +
-					"Neither flac.exe nor metaflac.exe can do this within the Windows limit.\r\n\r\n" +
-					"Click YES to continue WITHOUT ReplayGain for these groups.\r\n" +
+					"\r\nBoth flac and metaflac command lines exceed the Windows command-line limit.\r\n\r\n"
+					"All files of an album must be passed in a single command for Album Gain.\r\n"
+					"Neither flac.exe nor metaflac.exe can do this within the Windows limit.\r\n\r\n"
+					"Click YES to continue WITHOUT ReplayGain for these groups.\r\n"
 					"Click NO to cancel the entire operation.",
 					"Album ReplayGain impossible",
 					MessageBoxButtons::YesNo,
 					MessageBoxIcon::Warning);
-				if (result == System::Windows::Forms::DialogResult::No) return;
+				if (dialogResult == System::Windows::Forms::DialogResult::No) {
+					return;
+				}
 			}
 		}
 
-		// Preview before encode (Tag mode only)
+		// === 9. Optional preview before encode (Tag mode only) ===
 		if (useTagGrouping && grouping != nullptr && this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked) {
-			// TAG report
 			String^ previewTagsOutputText = TagReader::BuildTagReport(fileList);
-
-			// ALBUM GROUPING report
 			String^ previewOutputText = TagReader::BuildReport(grouping, true);
 
-			// Show the combined TagViewer
 			TagViewer^ preview = gcnew TagViewer();
 			preview->SetText(previewTagsOutputText);
 			preview->SetAlbumGroupsText(previewOutputText);
 			preview->ApplyMode(TagViewer::ViewerMode::PreviewBeforeEncode, TagViewer::InitialTab::AlbumGroups, "Preview before encode");
 			preview->StartPosition = FormStartPosition::CenterParent;
+
 			System::Windows::Forms::DialogResult previewResult = preview->ShowDialog(this);
 			if (previewResult != System::Windows::Forms::DialogResult::OK) {
 				// User cancelled - abort the whole encode.
@@ -1949,48 +1990,56 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === STEP 6: Get console ready ===
+		// === 10. Console ===
 		FreeConsole();
 		AllocConsole();
-		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
+		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), consoleSize);
 		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
 		standardOutput->AutoFlush = true;
 		System::Console::SetOut(standardOutput);
 		System::Console::SetError(standardOutput);
 
-		// === STEP 7: Process each album group ===
+		// === 11. Process each album group ===
 		for each (KeyValuePair<String^, List<String^>^> group in albumGroups) {
 			List<String^>^ files = group.Value;
 			List<String^>^ encodedFiles = gcnew List<String^>();
 			bool batchFailed = false;
 
 			if (isCustomOutputDir) {
-				// Custom output directory - encode each file separately with -o
+				// Custom output directory - encode each file separately with -o.
 				for each (String ^ filePath in files) {
 					String^ outputPath = outputPaths[filePath];
-					Process^ p = gcnew Process();
-					p->StartInfo->FileName = command;
-					// Explicitly add --replay-gain if Track Gain is requested
 					String^ fileArgs = args;
 					if (needReplayGain) {
 						fileArgs += "--replay-gain ";
 					}
+
+					Process^ p = gcnew Process();
+					p->StartInfo->FileName = command;
 					p->StartInfo->Arguments = fileArgs + "-o \"" + outputPath + "\" \"" + filePath + "\"";
 					p->StartInfo->UseShellExecute = false;
 					p->Start();
 					try { p->PriorityClass = GetSelectedPriority(); }
 					catch (Exception^) {}
 					p->WaitForExit();
-					if (p->ExitCode == 0) encodedFiles->Add(outputPath);
-					else batchFailed = true;
+
+					if (p->ExitCode == 0) {
+						encodedFiles->Add(outputPath);
+					}
+					else {
+						batchFailed = true;
+					}
 					delete p;
 				}
 			}
 			else if (needAlbumGain && flacHandlesAlbumGain->ContainsKey(group.Key) && flacHandlesAlbumGain[group.Key]) {
-				// Strategy A: flac handles Track+Album Gain in a single call
+				// Strategy A: flac handles Track+Album Gain in a single call.
 				String^ groupArgs = args + "--replay-gain ";
 				String^ fileListStr = "";
-				for each (String ^ filePath in files) fileListStr += "\"" + filePath + "\" ";
+				for each (String ^ filePath in files) {
+					fileListStr += "\"" + filePath + "\" ";
+				}
+
 				Process^ p = gcnew Process();
 				p->StartInfo->FileName = command;
 				p->StartInfo->Arguments = groupArgs + fileListStr;
@@ -1999,30 +2048,37 @@ namespace FLACfrontend {
 				try { p->PriorityClass = GetSelectedPriority(); }
 				catch (Exception^) {}
 				p->WaitForExit();
+
 				if (p->ExitCode == 0) {
-					for each (String ^ filePath in files) encodedFiles->Add(outputPaths[filePath]);
+					for each (String ^ filePath in files) {
+						encodedFiles->Add(outputPaths[filePath]);
+					}
 				}
-				else batchFailed = true;
+				else {
+					batchFailed = true;
+				}
 				delete p;
 			}
 			else if (needReplayGain && !needAlbumGain) {
-				// Track Gain only - encode one by one
+				// Track Gain only - encode one by one.
 				for each (String ^ filePath in files) {
 					Process^ p = gcnew Process();
 					p->StartInfo->FileName = command;
-					// Explicitly add --replay-gain here
 					p->StartInfo->Arguments = args + "--replay-gain \"" + filePath + "\"";
 					p->StartInfo->UseShellExecute = false;
 					p->Start();
 					try { p->PriorityClass = GetSelectedPriority(); }
 					catch (Exception^) {}
 					p->WaitForExit();
-					if (p->ExitCode == 0) encodedFiles->Add(outputPaths[filePath]);
+
+					if (p->ExitCode == 0) {
+						encodedFiles->Add(outputPaths[filePath]);
+					}
 					delete p;
 				}
 			}
 			else {
-				// Strategy B: batch encoding + metaflac for Album Gain (or no RG at all)
+				// Strategy B: batch encoding + metaflac for Album Gain (or no RG at all).
 				String^ currentBatchArgs = args;
 				for each (String ^ filePath in files) {
 					String^ fileArg = "\"" + filePath + "\" ";
@@ -2035,7 +2091,10 @@ namespace FLACfrontend {
 						try { p->PriorityClass = GetSelectedPriority(); }
 						catch (Exception^) {}
 						p->WaitForExit();
-						if (p->ExitCode != 0) batchFailed = true;
+
+						if (p->ExitCode != 0) {
+							batchFailed = true;
+						}
 						delete p;
 						currentBatchArgs = args;
 					}
@@ -2050,13 +2109,18 @@ namespace FLACfrontend {
 					try { p->PriorityClass = GetSelectedPriority(); }
 					catch (Exception^) {}
 					p->WaitForExit();
-					if (p->ExitCode != 0) batchFailed = true;
+
+					if (p->ExitCode != 0) {
+						batchFailed = true;
+					}
 					delete p;
 				}
-				for each (String ^ filePath in files) encodedFiles->Add(outputPaths[filePath]);
+				for each (String ^ filePath in files) {
+					encodedFiles->Add(outputPaths[filePath]);
+				}
 			}
 
-			// === STEP 8: Apply Album Gain for this group if required ===
+			// === Apply Album Gain for this group if required ===
 			if (needAlbumGain && encodedFiles->Count > 0) {
 				if (skippedAlbumGainGroups->Contains(group.Key)) {
 					Console::WriteLine("");
@@ -2079,7 +2143,10 @@ namespace FLACfrontend {
 				Console::WriteLine("");
 				Console::WriteLine("Now adding Album ReplayGain via metaflac for group: " + group.Key);
 				String^ metaFileArgs = metaArgsPrefix;
-				for each (String ^ flacPath in encodedFiles) metaFileArgs += "\"" + flacPath + "\" ";
+				for each (String ^ flacPath in encodedFiles) {
+					metaFileArgs += "\"" + flacPath + "\" ";
+				}
+
 				Process^ pMeta = gcnew Process();
 				pMeta->StartInfo->FileName = "tools/metaflac.exe";
 				pMeta->StartInfo->Arguments = metaFileArgs;
@@ -2092,7 +2159,7 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === STEP 9: Add pause to let console window stay ===
+		// === 12. Pause and close console ===
 		Process^ pPause = gcnew Process();
 		pPause->StartInfo->FileName = "cmd";
 		pPause->StartInfo->Arguments = "/c PAUSE";
@@ -2102,56 +2169,152 @@ namespace FLACfrontend {
 		delete pPause;
 		FreeConsole();
 	}
-	private: System::Void btnDecode_Click(System::Object^ sender, System::EventArgs^ e) {
-		String^ command = "tools/flac.exe";
-		String^ args = "-d ";
-		String^ ext = ".wav";
-		COORD c = { 80, 8000 };
+	private: System::Void btnDecode_Click(System::Object^ sender, System::EventArgs^ e)
+	{
+		// === 1. Early exit checks ===
 		int numberOfFiles = lstFiles->Items->Count;
-		const int MAX_CMD_LENGTH = 32500; // Real Windows CreateProcess limitation is 32767, but for safe or unexpected behavior it is set to 32500
-		bool isCustomOutputDir = (txtOutputDirectory->Text != "<< Same as input directory >>");
-
-		// Full paths to the tools (used to compute exact command-line lengths).
-		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
-		int flacExePrefixLen = flacExePath->Length + 3;
-
-		// 1. Early exit checks
 		if (numberOfFiles == 0) {
 			return;
 		}
 
-		// 2. Retrieve settings and transform to command-line options
+		// === 2. Tool paths and constants ===
+		String^ command = "tools/flac.exe";
+		String^ args = "-d ";
+		String^ ext = ".wav";
+		COORD consoleSize = { 80, 8000 };
+		const int MAX_CMD_LENGTH = 32500; // Real CreateProcess limit is 32767; 32500 leaves headroom.
+		bool isCustomOutputDir = (txtOutputDirectory->Text != "<< Same as input directory >>");
+
+		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
+		int flacExePrefixLen = flacExePath->Length + 3;
+
+		// === 3. Build command-line arguments ===
 		if (chkDeleteInput->Checked == true) args += "--delete-input-file ";
 		if (chkKeepForeign->Checked == true) args += "--keep-foreign-metadata ";
 		if (chkOggFlac->Checked == true) args += "--ogg ";
 		if (chkDecodeThroughErrors->Checked == true) args += "-F ";
 		if (checkBoxOverwrite->Checked == true) args += "-f ";
 		if (this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked == true) args += "--no-preserve-modtime ";
-		//if (this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked == true) args += "--ignore-read-only ";
 		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(comboBoxCommandLine->Text)) args += comboBoxCommandLine->Text + " ";
 
-		// 3. Filter out WAV files (case-insensitive): they cannot be decoded.
-		//    Everything else (FLAC, OGG-FLAC, ...) is a valid decode input.
-		//    We also verify the file exists to prevent flac.exe from failing
-		//    or exhibiting unexpected behavior (like deleting output) on missing inputs.
-		System::Collections::Generic::List<String^>^ decodeFiles =
-			gcnew System::Collections::Generic::List<String^>();
+		// === 4. Collect files to decode ===
+		//
+		// Only compressed formats can be decoded by `flac.exe -d`:
+		//   .flac   - native FLAC
+		//   .oga    - Ogg FLAC (also Ogg Opus/Speex, but flac.exe only decodes Ogg FLAC)
+		//   .ogg    - Ogg Vorbis (flac.exe can decode Ogg FLAC stored with .ogg
+		//             extension; it does NOT decode Ogg Vorbis, but we cannot
+		//             tell them apart without opening the file, so we let
+		//             flac.exe report the error itself)
+		//
+		// Uncompressed formats (.wav, .aif/.aiff, .w64, .raw) cannot be decoded.
+		//
+		// For each candidate we:
+		//   - deduplicate (the list box may contain the same path more than once
+		//     when "Do not add duplicates" is disabled);
+		//   - check physical existence with FileExistsSafe (long-path-safe,
+		//     trailing-space/dot-safe, never throws);
+		//   - record skipped files so the user can see what was filtered out.
+		List<String^>^ decodeFiles = gcnew List<String^>();
+		List<String^>^ skippedFiles = gcnew List<String^>();
+		Dictionary<String^, bool>^ seenFiles =
+			gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
+
 		for each (String ^ filePath in lstFiles->Items) {
-			String^ fileExt = TagReader::GetExtensionSafe(filePath);
-			if (fileExt != ".wav" && TagReader::FileExistsSafe(filePath)) {
-				decodeFiles->Add(filePath);
+			if (seenFiles->ContainsKey(filePath)) {
+				continue;
 			}
+			seenFiles->Add(filePath, true);
+
+			String^ fileExt = TagReader::GetExtensionSafe(filePath);
+
+			bool isDecodable =
+				(fileExt == ".flac" || fileExt == ".oga" || fileExt == ".ogg");
+
+			if (!isDecodable) {
+				skippedFiles->Add(filePath);
+				continue;
+			}
+
+			if (!TagReader::FileExistsSafe(filePath)) {
+				skippedFiles->Add(filePath);
+				continue;
+			}
+
+			decodeFiles->Add(filePath);
 		}
 
 		if (decodeFiles->Count == 0) {
-			MessageBox::Show("No files to decode (WAV files cannot be decoded, or files are missing).", "Nothing to decode", MessageBoxButtons::OK, MessageBoxIcon::Information);
+			System::Text::StringBuilder^ emptyMsg = gcnew System::Text::StringBuilder();
+			emptyMsg->AppendLine("No files to decode.");
+			emptyMsg->AppendLine();
+			emptyMsg->AppendLine("Only compressed formats can be decoded (.flac, .oga, .ogg).");
+			emptyMsg->AppendLine("Uncompressed files (.wav, .aif/.aiff, .w64, .raw) cannot be decoded.");
+			if (skippedFiles->Count > 0) {
+				emptyMsg->AppendLine();
+				emptyMsg->AppendFormat("{0} file(s) were skipped:\r\n", skippedFiles->Count);
+				int show = Math::Min(skippedFiles->Count, 10);
+				for (int i = 0; i < show; i++) {
+					emptyMsg->AppendFormat("  {0}\r\n", skippedFiles[i]);
+				}
+				if (skippedFiles->Count > 10) {
+					emptyMsg->AppendFormat("  ... and {0} more\r\n", skippedFiles->Count - 10);
+				}
+			}
+			MessageBox::Show(
+				emptyMsg->ToString(),
+				"Nothing to decode",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Information);
 			return;
 		}
 
-		// 3.5. Precompute output paths for every input file.
-		//      Used both for the -o invocation and for nothing else (decode has no metaflac step).
-		System::Collections::Generic::Dictionary<String^, String^>^ outputPaths =
-			gcnew System::Collections::Generic::Dictionary<String^, String^>();
+		if (skippedFiles->Count > 0) {
+			System::Text::StringBuilder^ skipMsg = gcnew System::Text::StringBuilder();
+			skipMsg->AppendFormat(
+				"{0} file(s) will be skipped (not decodable or missing):\r\n\r\n",
+				skippedFiles->Count);
+			int show = Math::Min(skippedFiles->Count, 10);
+			for (int i = 0; i < show; i++) {
+				skipMsg->AppendFormat("  {0}\r\n", skippedFiles[i]);
+			}
+			if (skippedFiles->Count > 10) {
+				skipMsg->AppendFormat("  ... and {0} more\r\n", skippedFiles->Count - 10);
+			}
+			skipMsg->AppendLine();
+			skipMsg->AppendLine("Click OK to continue with the remaining files, or Cancel to abort.");
+
+			System::Windows::Forms::DialogResult skipResult = MessageBox::Show(
+				skipMsg->ToString(),
+				"Some files will be skipped",
+				MessageBoxButtons::OKCancel,
+				MessageBoxIcon::Warning);
+			if (skipResult != System::Windows::Forms::DialogResult::OK) {
+				return;
+			}
+		}
+
+		// === 5. Precompute output paths and detect conflicts ===
+		//
+		// The conflict key is the PreparePathForIo-normalized output path:
+		//   - adds "\\?\" prefix (so long paths work),
+		//   - keeps trailing spaces and dots (so "1.wav " and "1.wav" are
+		//     different keys unless they refer to the same physical file after
+		//     Win32 path parsing).
+		// The dictionary itself is OrdinalIgnoreCase, so "1.FLAC" and "1.flac"
+		// collide — which is what we want on Windows.
+		//
+		// The check runs regardless of output directory and regardless of
+		// ReplayGain. Two cases that silently overwrite each other:
+		//   - different source formats that map to the same target extension
+		//     ("1.flac" and "1.ogg" both become "1.wav" when decoding);
+		//   - different folders that map to the same output file name when
+		//     the user picks a shared output directory.
+		Dictionary<String^, String^>^ outputPaths =
+			gcnew Dictionary<String^, String^>();
+		Dictionary<String^, List<String^>^>^ pathConflicts =
+			gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
+
 		for each (String ^ filePath in decodeFiles) {
 			String^ outputPath;
 			if (isCustomOutputDir) {
@@ -2162,22 +2325,61 @@ namespace FLACfrontend {
 				outputPath = Path::ChangeExtension(filePath, ext);
 			}
 			outputPaths[filePath] = outputPath;
+
+			String^ conflictKey = TagReader::PreparePathForIo(outputPath);
+
+			if (!pathConflicts->ContainsKey(conflictKey)) {
+				pathConflicts->Add(conflictKey, gcnew List<String^>());
+			}
+			pathConflicts[conflictKey]->Add(filePath);
 		}
 
-		// 4. Get console ready
+		// === 6. Report file-name conflicts ===
+		bool hasConflicts = false;
+		System::Text::StringBuilder^ conflictList = gcnew System::Text::StringBuilder();
+
+		for each (KeyValuePair<String^, List<String^>^> entry in pathConflicts) {
+			if (entry.Value->Count > 1) {
+				hasConflicts = true;
+				conflictList->AppendFormat("  {0}\r\n", entry.Key);
+				for each (String ^ f in entry.Value) {
+					conflictList->AppendFormat("    <- {0}\r\n", f);
+				}
+			}
+		}
+
+		if (hasConflicts) {
+			System::Windows::Forms::DialogResult dialogResult = MessageBox::Show(
+				"File name conflicts detected:\r\n\r\n" +
+				conflictList->ToString() +
+				"\r\nThese files map to the same output name and would overwrite each other.\r\n"
+				"Only the last processed file of each group would remain.\r\n\r\n"
+				"Click YES to continue and overwrite the earlier files.\r\n"
+				"Click NO to cancel the operation and fix the conflicts manually.",
+				"File name conflicts detected",
+				MessageBoxButtons::YesNo,
+				MessageBoxIcon::Warning);
+
+			if (dialogResult != System::Windows::Forms::DialogResult::Yes) {
+				return;
+			}
+		}
+
+		// === 7. Console ===
 		FreeConsole();
 		AllocConsole();
-		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
+		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), consoleSize);
 		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
 		standardOutput->AutoFlush = true;
 		System::Console::SetOut(standardOutput);
 		System::Console::SetError(standardOutput);
 
-		// 5. Decode
+		// === 8. Decode ===
 		if (isCustomOutputDir) {
-			// Case: Output directory specified. Decode one by one with -o.
+			// Custom output directory - decode one by one with -o.
 			for each (String ^ filePath in decodeFiles) {
 				String^ outputPath = outputPaths[filePath];
+
 				Process^ p = gcnew Process();
 				p->StartInfo->FileName = command;
 				p->StartInfo->Arguments = args + "-o \"" + outputPath + "\" \"" + filePath + "\"";
@@ -2190,8 +2392,8 @@ namespace FLACfrontend {
 			}
 		}
 		else {
-			// Case: Output directory is same as input. Decode in dynamic batches
-			// based on the command-line length limit.
+			// Same output directory - decode in dynamic batches based on the
+			// command-line length limit.
 			String^ currentBatchArgs = args;
 			for each (String ^ filePath in decodeFiles) {
 				String^ fileArg = "\"" + filePath + "\" ";
@@ -2209,7 +2411,6 @@ namespace FLACfrontend {
 				}
 				currentBatchArgs += fileArg;
 			}
-			// Run remainder of the batch
 			if (currentBatchArgs != args) {
 				Process^ p = gcnew Process();
 				p->StartInfo->FileName = command;
@@ -2223,7 +2424,7 @@ namespace FLACfrontend {
 			}
 		}
 
-		// 6. Add pause to let console window stay
+		// === 9. Pause and close console ===
 		Process^ pPause = gcnew Process();
 		pPause->StartInfo->FileName = "cmd";
 		pPause->StartInfo->Arguments = "/c PAUSE";
@@ -2231,44 +2432,41 @@ namespace FLACfrontend {
 		pPause->Start();
 		pPause->WaitForExit();
 		delete pPause;
-
 		FreeConsole();
 	}
-	private: System::Void btnTest_Click(System::Object^ sender, System::EventArgs^ e) {
-		String^ command = "tools/flac.exe";
-		String^ args = "-t ";
-		COORD c = { 80, 8000 };
+	private: System::Void btnTest_Click(System::Object^ sender, System::EventArgs^ e)
+	{
+		// === 1. Early exit checks ===
 		int numberOfFiles = lstFiles->Items->Count;
-		const int MAX_CMD_LENGTH = 32500;
-
-		// Full paths to the tools (used to compute exact command-line lengths).
-		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
-		int flacExePrefixLen = flacExePath->Length + 3;
-
-		// 1. Early exit checks
 		if (numberOfFiles == 0) {
 			return;
 		}
 
-		// 2. Retrieve settings and transform to command-line options
+		// === 2. Tool paths and constants ===
+		String^ command = "tools/flac.exe";
+		String^ args = "-t ";
+		COORD consoleSize = { 80, 8000 };
+		const int MAX_CMD_LENGTH = 32500; // Real CreateProcess limit is 32767; 32500 leaves headroom.
+
+		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
+		int flacExePrefixLen = flacExePath->Length + 3;
+
+		// === 3. Build command-line arguments ===
 		if (chkDecodeThroughErrors->Checked == true) args += "-F ";
 
-		// 3. Get console ready
+		// === 4. Console ===
 		FreeConsole();
 		AllocConsole();
-		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
-
+		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), consoleSize);
 		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
 		standardOutput->AutoFlush = true;
 		System::Console::SetOut(standardOutput);
 		System::Console::SetError(standardOutput);
 
-		// 4. Test files in dynamic batches based on the command-line length limit.
+		// === 5. Test files in dynamic batches based on the command-line length limit ===
 		String^ currentBatchArgs = args;
-
 		for each (String ^ filePath in lstFiles->Items) {
 			String^ fileArg = "\"" + filePath + "\" ";
-
 			if (flacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
 				Process^ p = gcnew Process();
 				p->StartInfo->FileName = command;
@@ -2283,8 +2481,6 @@ namespace FLACfrontend {
 			}
 			currentBatchArgs += fileArg;
 		}
-
-		// Run remainder of the batch
 		if (currentBatchArgs != args) {
 			Process^ p = gcnew Process();
 			p->StartInfo->FileName = command;
@@ -2297,7 +2493,7 @@ namespace FLACfrontend {
 			delete p;
 		}
 
-		// 5. Add pause to let console window stay
+		// === 6. Pause and close console ===
 		Process^ pPause = gcnew Process();
 		pPause->StartInfo->FileName = "cmd";
 		pPause->StartInfo->Arguments = "/c PAUSE";
@@ -2305,41 +2501,38 @@ namespace FLACfrontend {
 		pPause->Start();
 		pPause->WaitForExit();
 		delete pPause;
-
 		FreeConsole();
 	}
-	private: System::Void btnFingerprint_Click(System::Object^ sender, System::EventArgs^ e) {
-		String^ command = "tools/metaflac.exe";
-		String^ args = "--show-md5sum ";
-		COORD c = { 80, 8000 };
+	private: System::Void btnFingerprint_Click(System::Object^ sender, System::EventArgs^ e)
+	{
+		// === 1. Early exit checks ===
 		int numberOfFiles = lstFiles->Items->Count;
-		const int MAX_CMD_LENGTH = 32500;
-
-		// Full paths to the tools (used to compute exact command-line lengths).
-		String^ metaflacExePath = Path::GetFullPath("tools/metaflac.exe");
-		int metaflacExePrefixLen = metaflacExePath->Length + 3;
-
-		// 1. Early exit checks
 		if (numberOfFiles == 0) {
 			return;
 		}
 
-		// 2. Get console ready
+		// === 2. Tool paths and constants ===
+		String^ command = "tools/metaflac.exe";
+		String^ args = "--show-md5sum ";
+		COORD consoleSize = { 80, 8000 };
+		const int MAX_CMD_LENGTH = 32500; // Real CreateProcess limit is 32767; 32500 leaves headroom.
+
+		String^ metaflacExePath = Path::GetFullPath("tools/metaflac.exe");
+		int metaflacExePrefixLen = metaflacExePath->Length + 3;
+
+		// === 3. Console ===
 		FreeConsole();
 		AllocConsole();
-		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), c);
-
+		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), consoleSize);
 		StreamWriter^ standardOutput = gcnew StreamWriter(System::Console::OpenStandardOutput());
 		standardOutput->AutoFlush = true;
 		System::Console::SetOut(standardOutput);
 		System::Console::SetError(standardOutput);
 
-		// 3. Show MD5 sums in dynamic batches based on the command-line length limit.
+		// === 4. Show MD5 sums in dynamic batches based on the command-line length limit ===
 		String^ currentBatchArgs = args;
-
 		for each (String ^ filePath in lstFiles->Items) {
 			String^ fileArg = "\"" + filePath + "\" ";
-
 			if (metaflacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
 				Process^ p = gcnew Process();
 				p->StartInfo->FileName = command;
@@ -2354,8 +2547,6 @@ namespace FLACfrontend {
 			}
 			currentBatchArgs += fileArg;
 		}
-
-		// Run remainder of the batch
 		if (currentBatchArgs != args) {
 			Process^ p = gcnew Process();
 			p->StartInfo->FileName = command;
@@ -2368,7 +2559,7 @@ namespace FLACfrontend {
 			delete p;
 		}
 
-		// 4. Add pause to let console window stay
+		// === 5. Pause and close console ===
 		Process^ pPause = gcnew Process();
 		pPause->StartInfo->FileName = "cmd";
 		pPause->StartInfo->Arguments = "/c PAUSE";
@@ -2376,7 +2567,6 @@ namespace FLACfrontend {
 		pPause->Start();
 		pPause->WaitForExit();
 		delete pPause;
-
 		FreeConsole();
 	}
 	private: System::Void btnExit_Click(System::Object^ sender, System::EventArgs^ e) {
