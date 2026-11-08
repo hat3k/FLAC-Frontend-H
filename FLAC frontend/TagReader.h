@@ -286,6 +286,14 @@ namespace FLACfrontend {
 	/// Windows XP / .NET 2.0 compatible. All methods are static.
 	/// Bypasses MAX_PATH (260 char) limitations using Win32 CreateFileW
 	/// and pure-string path helpers (no BCL path normalization).
+	///
+	/// Performance note:
+	///   When the caller needs BOTH a tag report and album grouping for the
+	///   same file list, it MUST use ReadTagsCache() once and then call
+	///   BuildTagReportFromCache() and GroupByTagsFromCache() with the same
+	///   cache. The public BuildTagReport() / GroupByTags() methods are
+	///   convenience wrappers that read tags again, so calling both of them
+	///   would double the I/O for the whole list.
 	/// </summary>
 	public ref class TagReader abstract sealed
 	{
@@ -624,6 +632,53 @@ namespace FLACfrontend {
 		}
 
 		/// <summary>
+		/// Reads tags of every unique file in 'files' ONCE and returns a
+		/// cache in the exact format GroupByTagsFromCache / BuildTagReportFromCache
+		/// expect:
+		///   key   = file path (OrdinalIgnoreCase)
+		///   value = tag dictionary (never nullptr)
+		///
+		/// The cache is deduplicated by path, so passing the same path twice
+		/// reads the file only once. Files that fail to read get an empty
+		/// dictionary, so callers never see nullptr values.
+		///
+		/// Callers that need BOTH a tag report and album grouping for the same
+		/// file list MUST call this method once and then pass the result to
+		/// BuildTagReportFromCache() and GroupByTagsFromCache(). Calling the
+		/// public BuildTagReport() / GroupByTags() instead would read the
+		/// files twice.
+		/// </summary>
+		static Dictionary<String^, Dictionary<String^, String^>^>^ ReadTagsCache(List<String^>^ files)
+		{
+			Dictionary<String^, Dictionary<String^, String^>^>^ cache =
+				gcnew Dictionary<String^, Dictionary<String^, String^>^>(StringComparer::OrdinalIgnoreCase);
+
+			if (files == nullptr)
+				return cache;
+
+			// Deduplicate file paths. The cache is pre-populated with nullptr
+			// so that the second pass can fill each slot exactly once.
+			List<String^>^ uniqueFiles = gcnew List<String^>();
+			for each (String ^ filePath in files) {
+				if (!cache->ContainsKey(filePath)) {
+					cache[filePath] = nullptr;
+					uniqueFiles->Add(filePath);
+				}
+			}
+
+			array<Dictionary<String^, String^>^>^ batchTags = ReadTagsBatch(uniqueFiles);
+			for (int i = 0; i < uniqueFiles->Count; i++) {
+				Dictionary<String^, String^>^ t = batchTags[i];
+				if (t == nullptr) {
+					t = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+				}
+				cache[uniqueFiles[i]] = t;
+			}
+
+			return cache;
+		}
+
+		/// <summary>
 		/// Reads the FLAC STREAMINFO metadata block (block type 0) from a
 		/// native .flac file. Returns nullptr for anything that is not a
 		/// native FLAC stream at offset 0 (including Ogg FLAC, where the
@@ -713,16 +768,29 @@ namespace FLACfrontend {
 
 		/// <summary>
 		/// Builds the detailed tag analysis report for a list of files.
+		/// Convenience wrapper: reads tags internally. If the caller already
+		/// has a cache from ReadTagsCache(), use BuildTagReportFromCache()
+		/// instead to avoid a second read of every file.
+		/// </summary>
+		static String^ BuildTagReport(List<String^>^ files)
+		{
+			return BuildTagReportFromCache(files, ReadTagsCache(files));
+		}
+
+		/// <summary>
+		/// Builds the detailed tag analysis report from a pre-read tag cache.
+		/// The cache MUST be produced by ReadTagsCache() for the same 'files'
+		/// (or at least for every file in 'files'). Files missing from the
+		/// cache are reported as "(no tags)" without reading them again.
 		/// Includes per-file tags, summary statistics, unique tag keys,
 		/// coverage warnings, and unique values per key.
-		/// Tag reading is batched (parallel or sequential per preference) first,
-		/// then the report is built sequentially to preserve the file order.
 		///
 		/// The FLAC / OGG / Other counters are based on file extension, not on
 		/// the actual codec: ".oga" can be Ogg FLAC or Ogg Opus, and both are
 		/// counted as "OGG/Vorbis files".
 		/// </summary>
-		static String^ BuildTagReport(List<String^>^ files)
+		static String^ BuildTagReportFromCache(List<String^>^ files,
+			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
 		{
 			StringBuilder^ tagOutput = gcnew StringBuilder();
 			int fileCount = 0;
@@ -736,16 +804,20 @@ namespace FLACfrontend {
 			Dictionary<String^, int>^ keyFileCounts =
 				gcnew Dictionary<String^, int>(StringComparer::OrdinalIgnoreCase);
 
-			// PHASE 1: read tags of all files in one batch. Parallel or sequential
-			// is decided by UseParallelTagReading. Result is aligned with 'files'.
-			array<Dictionary<String^, String^>^>^ allTags = ReadTagsBatch(files);
+			if (tagCache == nullptr)
+				tagCache = gcnew Dictionary<String^, Dictionary<String^, String^>^>(StringComparer::OrdinalIgnoreCase);
 
-			// PHASE 2: build the report sequentially so files stay in list order.
+			// Build the report sequentially so files stay in list order.
 			for (int idx = 0; idx < files->Count; idx++)
 			{
 				String^ filePath = files[idx];
-				Dictionary<String^, String^>^ tags = allTags[idx];
 				fileCount++;
+
+				Dictionary<String^, String^>^ tags = nullptr;
+				if (tagCache->ContainsKey(filePath))
+					tags = tagCache[filePath];
+				if (tags == nullptr)
+					tags = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
 
 				// Use safe extension getter to avoid PathTooLongException
 				String^ extension = GetExtensionSafe(filePath);
@@ -930,11 +1002,55 @@ namespace FLACfrontend {
 		/// <summary>
 		/// TAG MODE: the full logic with tag reading, MBID detection, folder-copy
 		/// detection and sibling merging. Returns groups + all counters.
+		/// Convenience wrapper: reads tags internally. If the caller already
+		/// has a cache from ReadTagsCache(), use GroupByTagsFromCache()
+		/// instead to avoid a second read of every file.
 		/// </summary>
 		static AlbumGroupingResult^ GroupByTags(List<String^>^ files)
 		{
+			return GroupByTagsFromCache(files, ReadTagsCache(files));
+		}
+
+		/// <summary>
+		/// TAG MODE: the full logic with tag reading, MBID detection, folder-copy
+		/// detection and sibling merging. Returns groups + all counters.
+		///
+		/// Uses a pre-read tag cache instead of reading tags again. The cache
+		/// MUST be produced by ReadTagsCache() for the same 'files' (or at
+		/// least for every file in 'files'). Files missing from the cache are
+		/// treated as having no tags.
+		///
+		/// ReadStreamInfo() results are cached for the duration of this call:
+		/// a FLAC file that appears in multiple sibling folders (folder copy)
+		/// is opened for STREAMINFO only once, not once per copy.
+		/// </summary>
+		static AlbumGroupingResult^ GroupByTagsFromCache(List<String^>^ files,
+			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
+		{
 			AlbumGroupingResult^ r = gcnew AlbumGroupingResult();
 			r->TotalFiles = files->Count;
+
+			if (tagCache == nullptr)
+				tagCache = gcnew Dictionary<String^, Dictionary<String^, String^>^>(StringComparer::OrdinalIgnoreCase);
+
+			// Fill missing cache slots with empty dictionaries so all later
+			// ContainsKey / [] lookups succeed without null checks.
+			for each (String ^ filePath in files) {
+				if (!tagCache->ContainsKey(filePath)) {
+					tagCache[filePath] = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+				}
+				else if (tagCache[filePath] == nullptr) {
+					tagCache[filePath] = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+				}
+			}
+
+			// Per-call cache of STREAMINFO fingerprints. A file that appears
+			// in more than one sibling folder (folder copy) is opened for
+			// STREAMINFO only once. The dictionary is local to this call, so
+			// no synchronization is needed even if ReadTagsCache() used the
+			// parallel path (that path only fills tagCache, not this one).
+			Dictionary<String^, FlacStreamInfo^>^ streamInfoCache =
+				gcnew Dictionary<String^, FlacStreamInfo^>(StringComparer::OrdinalIgnoreCase);
 
 			// === STEP 1: Split files by parent directory ===
 			Dictionary<String^, List<String^>^>^ folderFiles =
@@ -949,30 +1065,6 @@ namespace FLACfrontend {
 				folderFiles[dir]->Add(filePath);
 			}
 			r->FolderCount = folderFiles->Count;
-
-			// === STEP 2: Read tags into cache ===
-			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache =
-				gcnew Dictionary<String^, Dictionary<String^, String^>^>(StringComparer::OrdinalIgnoreCase);
-
-			// Deduplicate file paths so each file is read only once, then read all
-			// unique files in one batch (parallel or sequential per preference).
-			List<String^>^ uniqueFiles = gcnew List<String^>();
-			for each (String ^ filePath in files) {
-				if (!tagCache->ContainsKey(filePath)) {
-					tagCache[filePath] = nullptr;   // reserve the slot; filled below
-					uniqueFiles->Add(filePath);
-				}
-			}
-			array<Dictionary<String^, String^>^>^ batchTags = ReadTagsBatch(uniqueFiles);
-			for (int i = 0; i < uniqueFiles->Count; i++) {
-				// Defensive programming: ensure we never store nullptr in the cache,
-				// which would cause NullReferenceException in subsequent tag checks.
-				Dictionary<String^, String^>^ t = batchTags[i];
-				if (t == nullptr) {
-					t = gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
-				}
-				tagCache[uniqueFiles[i]] = t;
-			}
 
 			// === STEP 3: Process each folder ===
 			//
@@ -1430,7 +1522,7 @@ namespace FLACfrontend {
 						inst->DiscNumber = discEntry.Key;
 						inst->Files = discEntry.Value;
 
-						String^ sig = BuildDiscSignature(inst->Files, tagCache);
+						String^ sig = BuildDiscSignature(inst->Files, tagCache, streamInfoCache);
 						if (!signatureToInstances->ContainsKey(sig))
 							signatureToInstances->Add(sig, gcnew List<DiscInstance^>());
 						signatureToInstances[sig]->Add(inst);
@@ -3114,8 +3206,15 @@ namespace FLACfrontend {
 		/// contributes "?" to the fingerprint, so two different non-FLAC discs
 		/// will collide. This is intentional: the fingerprint exists only to
 		/// distinguish sibling folder copies of native FLAC discs.
+		///
+		/// STREAMINFO results are cached in 'streamInfoCache' for the duration
+		/// of a single GroupByTagsFromCache() call. A file that appears in
+		/// multiple sibling folders (folder copy) is opened for STREAMINFO
+		/// only once, not once per copy.
 		/// </summary>
-		static String^ BuildDiscSignature(List<String^>^ files, Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
+		static String^ BuildDiscSignature(List<String^>^ files,
+			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache,
+			Dictionary<String^, FlacStreamInfo^>^ streamInfoCache)
 		{
 			List<String^>^ fileList = gcnew List<String^>(files);
 
@@ -3158,7 +3257,17 @@ namespace FLACfrontend {
 
 			StringBuilder^ sb = gcnew StringBuilder();
 			for each (String ^ f in orderedFiles) {
-				FlacStreamInfo^ si = ReadStreamInfo(f);
+				FlacStreamInfo^ si = nullptr;
+				if (streamInfoCache != nullptr && streamInfoCache->ContainsKey(f)) {
+					si = streamInfoCache[f];
+				}
+				else {
+					si = ReadStreamInfo(f);
+					if (streamInfoCache != nullptr) {
+						streamInfoCache[f] = si;
+					}
+				}
+
 				if (si == nullptr) {
 					sb->Append(L"?;");
 				}

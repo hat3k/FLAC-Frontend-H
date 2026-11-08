@@ -1525,22 +1525,24 @@ namespace FLACfrontend {
 	}
 	private: System::Void btnViewTags_Click(System::Object^ sender, System::EventArgs^ e)
 	{
-		// Combined View Tags + View Groups handler.
-		if (lstFiles->Items->Count == 0)
-		{
-			MessageBox::Show("No files in the list to view tags from.", "No files", MessageBoxButtons::OK, MessageBoxIcon::Information);
+		// === 1. Early exit checks ===
+		if (lstFiles->Items->Count == 0) {
+			MessageBox::Show(
+				"No files in the list to view tags from.",
+				"No files",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Information);
 			return;
 		}
 
 		this->Cursor = Cursors::WaitCursor;
-		//this->Enabled = false;
 		try
 		{
-			// Collect files
+			// === 2. Collect and deduplicate files ===
 			List<String^>^ fileList = gcnew List<String^>();
-			Dictionary<String^, bool>^ seenFiles = gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
+			Dictionary<String^, bool>^ seenFiles =
+				gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
 			for each (String ^ f in lstFiles->Items) {
-				// Deduplicate
 				if (seenFiles->ContainsKey(f)) {
 					continue;
 				}
@@ -1548,33 +1550,48 @@ namespace FLACfrontend {
 				fileList->Add(f);
 			}
 
-			// Check if we have any files
 			if (fileList->Count == 0) {
 				MessageBox::Show(
 					"No files in the list to view tags from.",
 					"No files",
 					MessageBoxButtons::OK,
-					MessageBoxIcon::Information
-				);
+					MessageBoxIcon::Information);
 				return;
 			}
 
 			// Apply the parallel tag reading preference for this batch operation.
 			TagReader::UseParallelTagReading = this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked;
 
-			// PART 1: TAG REPORT (Centralized in TagReader)
-			String^ tagOutputText = TagReader::BuildTagReport(fileList);
+			// === 3. Read tags ONCE, then reuse the cache for both reports ===
+			//
+			// Before this change, BuildTagReport() and GroupByTags() each read
+			// every file again, doubling the I/O for the whole list. With
+			// ReadTagsCache() the files are opened exactly once, and both the
+			// tag report and the album grouping work from the same in-memory
+			// dictionary.
+			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache =
+				TagReader::ReadTagsCache(fileList);
 
-			// PART 2: ALBUM GROUPING REPORT
-			AlbumGroupingResult^ grouping = TagReader::GroupByTags(fileList);
-			String^ groupOutputText = TagReader::BuildReport(grouping, false);
+			// PART 1: TAG REPORT (from cache, no additional I/O)
+			String^ tagOutputText =
+				TagReader::BuildTagReportFromCache(fileList, tagCache);
 
-			// PART 3: Show the combined TagViewer (Non-modal, centered manually)
+			// PART 2: ALBUM GROUPING REPORT (from the same cache, no additional I/O)
+			AlbumGroupingResult^ grouping =
+				TagReader::GroupByTagsFromCache(fileList, tagCache);
+			String^ groupOutputText =
+				TagReader::BuildReport(grouping, false);
+
+			// === 4. Show the combined TagViewer (non-modal, centered manually) ===
 			TagViewer^ viewer = gcnew TagViewer();
 			viewer->SetText(tagOutputText);
 			viewer->SetAlbumGroupsText(groupOutputText);
-			viewer->ApplyMode(TagViewer::ViewerMode::ViewOnly, TagViewer::InitialTab::Tags, "Tag Viewer");
+			viewer->ApplyMode(
+				TagViewer::ViewerMode::ViewOnly,
+				TagViewer::InitialTab::Tags,
+				"Tag Viewer");
 			viewer->StartPosition = FormStartPosition::Manual;
+
 			int centerX = this->Left + (this->Width - viewer->Width) / 2;
 			int centerY = this->Top + (this->Height - viewer->Height) / 2;
 			viewer->Location = System::Drawing::Point(centerX, centerY);
@@ -1582,12 +1599,15 @@ namespace FLACfrontend {
 		}
 		catch (Exception^ ex)
 		{
-			MessageBox::Show("Error viewing tags: " + ex->Message, "Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
+			MessageBox::Show(
+				"Error viewing tags: " + ex->Message,
+				"Error",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Error);
 		}
 		finally
 		{
 			this->Cursor = Cursors::Default;
-			//this->Enabled = true;
 		}
 	}
 	private: System::Void btnAdvanced_Click(System::Object^ sender, System::EventArgs^ e) {
@@ -1797,7 +1817,21 @@ namespace FLACfrontend {
 		// Apply the parallel tag reading preference for tag grouping and preview.
 		TagReader::UseParallelTagReading = this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked;
 
-		// === 5. Group files (only needed when Album Gain is requested) ===
+		// === 5. Read tags ONCE (only when Album Gain by Tags is requested) ===
+		//
+		// The cache is reused both for GroupByTagsFromCache (STEP 6) and for
+		// the optional preview before encode (STEP 10). Before this change,
+		// GroupByTags() and BuildTagReport() each read every file again,
+		// doubling the I/O for the whole list when preview was enabled.
+		//
+		// For Album Gain by List/Folder the tags are not needed, so the cache
+		// stays null and no file is opened for tags.
+		Dictionary<String^, Dictionary<String^, String^>^>^ tagCache = nullptr;
+		if (useTagGrouping) {
+			tagCache = TagReader::ReadTagsCache(fileList);
+		}
+
+		// === 6. Group files (only needed when Album Gain is requested) ===
 		Dictionary<String^, List<String^>^>^ albumGroups =
 			gcnew Dictionary<String^, List<String^>^>();
 
@@ -1811,7 +1845,7 @@ namespace FLACfrontend {
 				grouping = TagReader::GroupByFolder(fileList);
 			}
 			else if (useTagGrouping) {
-				grouping = TagReader::GroupByTags(fileList);
+				grouping = TagReader::GroupByTagsFromCache(fileList, tagCache);
 			}
 			albumGroups = grouping->Groups;
 		}
@@ -1820,7 +1854,7 @@ namespace FLACfrontend {
 			albumGroups["<Batch>"] = fileList;
 		}
 
-		// === 6. Precompute output paths and detect conflicts ===
+		// === 7. Precompute output paths and detect conflicts ===
 		//
 		// The conflict key is the PreparePathForIo-normalized output path:
 		//   - adds "\\?\" prefix (so long paths work),
@@ -1854,7 +1888,7 @@ namespace FLACfrontend {
 			pathConflicts[conflictKey]->Add(filePath);
 		}
 
-		// === 7. Report file-name conflicts ===
+		// === 8. Report file-name conflicts ===
 		//
 		// The check runs regardless of output directory and regardless of
 		// ReplayGain. Both "1.wav" + "1.flac" in one folder and
@@ -1914,7 +1948,7 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 8. Pre-flight check for Album Gain groups ===
+		// === 9. Pre-flight check for Album Gain groups ===
 		List<String^>^ skippedAlbumGainGroups = gcnew List<String^>();
 		Dictionary<String^, bool>^ flacHandlesAlbumGain = gcnew Dictionary<String^, bool>();
 
@@ -1972,9 +2006,14 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 9. Optional preview before encode (Tag mode only) ===
+		// === 10. Optional preview before encode (Tag mode only) ===
+		//
+		// The preview uses the SAME tag cache as GroupByTagsFromCache (STEP 6),
+		// so enabling the preview does not re-read any file. If the cache was
+		// not built (e.g. Album Gain by Folder / List), the preview branch is
+		// not reached because useTagGrouping is false.
 		if (useTagGrouping && grouping != nullptr && this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked) {
-			String^ previewTagsOutputText = TagReader::BuildTagReport(fileList);
+			String^ previewTagsOutputText = TagReader::BuildTagReportFromCache(fileList, tagCache);
 			String^ previewOutputText = TagReader::BuildReport(grouping, true);
 
 			TagViewer^ preview = gcnew TagViewer();
@@ -1990,7 +2029,7 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 10. Console ===
+		// === 11. Console ===
 		FreeConsole();
 		AllocConsole();
 		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), consoleSize);
@@ -1999,7 +2038,7 @@ namespace FLACfrontend {
 		System::Console::SetOut(standardOutput);
 		System::Console::SetError(standardOutput);
 
-		// === 11. Process each album group ===
+		// === 12. Process each album group ===
 		for each (KeyValuePair<String^, List<String^>^> group in albumGroups) {
 			List<String^>^ files = group.Value;
 			List<String^>^ encodedFiles = gcnew List<String^>();
@@ -2159,7 +2198,7 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 12. Pause and close console ===
+		// === 13. Pause and close console ===
 		Process^ pPause = gcnew Process();
 		pPause->StartInfo->FileName = "cmd";
 		pPause->StartInfo->Arguments = "/c PAUSE";
