@@ -128,12 +128,6 @@ Checked : Output files are created with the current timestamp and default permis
 Unchecked : Output files inherit timestamps and permissions from their input files.
 Read-only input files produce read-only output files.</value>
   </data>
-  <data name="checkBoxIgnoreReadOnly.ToolTip" xml:space="preserve">
-    <value>--ignore-read-only
-
-Ignore the 'read-only' attribute of files during operations.
-Takes effect during: tag editing, input file deletion (--delete-input-file), and output file replacement (-f, --force).</value>
-  </data>
   <data name="comboBoxProcessPriority.ToolTip" xml:space="preserve">
     <value>Process priority for flac.exe and metaflac.exe during encoding / decoding.
 

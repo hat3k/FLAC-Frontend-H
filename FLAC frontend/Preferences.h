@@ -48,6 +48,9 @@ namespace FLACfrontend {
 		System::Windows::Forms::CheckBox^ checkBoxDoNotAddDuplicatesToList;
 		System::Windows::Forms::CheckBox^ checkBoxPreferences_Show_View_Tags_Button;
 		System::Windows::Forms::CheckBox^ checkBoxPreferences_Show_View_Tags_Window;
+		System::Windows::Forms::GroupBox^ groupBoxPreferences_General;
+		System::Windows::Forms::GroupBox^ groupBoxPreferences_Processing;
+		System::Windows::Forms::GroupBox^ groupBoxPreferences_Tags;
 		System::Windows::Forms::CheckBox^ checkBoxPreferences_Parallel_Tags_Reading;
 
 	protected:
@@ -73,7 +76,6 @@ namespace FLACfrontend {
 		System::Windows::Forms::Button^ buttonOkPreferences;
 		System::Windows::Forms::ToolTip^ toolTipPreferences;
 		System::Windows::Forms::Label^ labelProcessPriority;
-		System::Windows::Forms::GroupBox^ groupBoxPreferences_Tags;
 		System::ComponentModel::IContainer^ components;
 
 #pragma region Windows Form Designer generated code
@@ -99,17 +101,21 @@ namespace FLACfrontend {
 			this->checkBoxPreferences_Show_View_Tags_Button = (gcnew System::Windows::Forms::CheckBox());
 			this->checkBoxPreferences_Parallel_Tags_Reading = (gcnew System::Windows::Forms::CheckBox());
 			this->groupBoxPreferences_Tags = (gcnew System::Windows::Forms::GroupBox());
+			this->groupBoxPreferences_Processing = (gcnew System::Windows::Forms::GroupBox());
+			this->groupBoxPreferences_General = (gcnew System::Windows::Forms::GroupBox());
 			(cli::safe_cast<System::ComponentModel::ISupportInitialize^>(this->numericUpDownCommandLineHistoryLimit))->BeginInit();
 			this->groupBoxPreferences_Tags->SuspendLayout();
+			this->groupBoxPreferences_Processing->SuspendLayout();
+			this->groupBoxPreferences_General->SuspendLayout();
 			this->SuspendLayout();
 			// 
 			// checkBoxCheckForUpdatesOnStartup
 			// 
 			this->checkBoxCheckForUpdatesOnStartup->AutoSize = true;
-			this->checkBoxCheckForUpdatesOnStartup->Location = System::Drawing::Point(12, 12);
+			this->checkBoxCheckForUpdatesOnStartup->Location = System::Drawing::Point(6, 65);
 			this->checkBoxCheckForUpdatesOnStartup->Name = L"checkBoxCheckForUpdatesOnStartup";
 			this->checkBoxCheckForUpdatesOnStartup->Size = System::Drawing::Size(163, 17);
-			this->checkBoxCheckForUpdatesOnStartup->TabIndex = 0;
+			this->checkBoxCheckForUpdatesOnStartup->TabIndex = 3;
 			this->checkBoxCheckForUpdatesOnStartup->Text = L"Check for updates on startup";
 			this->toolTipPreferences->SetToolTip(this->checkBoxCheckForUpdatesOnStartup, L"Automatically check for updates at startup.\r\nCheck for updates immediately when r"
 				L"e-enabled.\r\n\r\nThis feature might fail on Windows XP due to outdated TLS protocol"
@@ -119,10 +125,10 @@ namespace FLACfrontend {
 			// checkBoxDontPreserveTimestampsPermissions
 			// 
 			this->checkBoxDontPreserveTimestampsPermissions->AutoSize = true;
-			this->checkBoxDontPreserveTimestampsPermissions->Location = System::Drawing::Point(12, 35);
+			this->checkBoxDontPreserveTimestampsPermissions->Location = System::Drawing::Point(6, 42);
 			this->checkBoxDontPreserveTimestampsPermissions->Name = L"checkBoxDontPreserveTimestampsPermissions";
 			this->checkBoxDontPreserveTimestampsPermissions->Size = System::Drawing::Size(228, 17);
-			this->checkBoxDontPreserveTimestampsPermissions->TabIndex = 1;
+			this->checkBoxDontPreserveTimestampsPermissions->TabIndex = 2;
 			this->checkBoxDontPreserveTimestampsPermissions->Text = L"Don\'t preserve timestamps and permissions";
 			this->toolTipPreferences->SetToolTip(this->checkBoxDontPreserveTimestampsPermissions, resources->GetString(L"checkBoxDontPreserveTimestampsPermissions.ToolTip"));
 			this->checkBoxDontPreserveTimestampsPermissions->UseVisualStyleBackColor = true;
@@ -130,10 +136,10 @@ namespace FLACfrontend {
 			// checkBoxSaveCommandLineHistory
 			// 
 			this->checkBoxSaveCommandLineHistory->AutoSize = true;
-			this->checkBoxSaveCommandLineHistory->Location = System::Drawing::Point(12, 58);
+			this->checkBoxSaveCommandLineHistory->Location = System::Drawing::Point(6, 42);
 			this->checkBoxSaveCommandLineHistory->Name = L"checkBoxSaveCommandLineHistory";
 			this->checkBoxSaveCommandLineHistory->Size = System::Drawing::Size(182, 17);
-			this->checkBoxSaveCommandLineHistory->TabIndex = 2;
+			this->checkBoxSaveCommandLineHistory->TabIndex = 1;
 			this->checkBoxSaveCommandLineHistory->Text = L"Save command-line history. Limit:";
 			this->toolTipPreferences->SetToolTip(this->checkBoxSaveCommandLineHistory, L"Remember the extra command-line options you typed in the\r\nmain window and offer t"
 				L"hem as a drop-down list.");
@@ -143,12 +149,12 @@ namespace FLACfrontend {
 			// numericUpDownCommandLineHistoryLimit
 			// 
 			this->numericUpDownCommandLineHistoryLimit->Enabled = false;
-			this->numericUpDownCommandLineHistoryLimit->Location = System::Drawing::Point(196, 57);
+			this->numericUpDownCommandLineHistoryLimit->Location = System::Drawing::Point(190, 41);
 			this->numericUpDownCommandLineHistoryLimit->Maximum = System::Decimal(gcnew cli::array< System::Int32 >(4) { 1000, 0, 0, 0 });
 			this->numericUpDownCommandLineHistoryLimit->Minimum = System::Decimal(gcnew cli::array< System::Int32 >(4) { 1, 0, 0, 0 });
 			this->numericUpDownCommandLineHistoryLimit->Name = L"numericUpDownCommandLineHistoryLimit";
 			this->numericUpDownCommandLineHistoryLimit->Size = System::Drawing::Size(44, 20);
-			this->numericUpDownCommandLineHistoryLimit->TabIndex = 3;
+			this->numericUpDownCommandLineHistoryLimit->TabIndex = 2;
 			this->toolTipPreferences->SetToolTip(this->numericUpDownCommandLineHistoryLimit, L"Maximum number of remembered command-line entries.\r\nOlder entries are discarded w"
 				L"hen the limit is reached.");
 			this->numericUpDownCommandLineHistoryLimit->Value = System::Decimal(gcnew cli::array< System::Int32 >(4) { 10, 0, 0, 0 });
@@ -156,23 +162,23 @@ namespace FLACfrontend {
 			// checkBoxIgnoreReadOnly
 			// 
 			this->checkBoxIgnoreReadOnly->AutoSize = true;
-			this->checkBoxIgnoreReadOnly->Enabled = false;
-			this->checkBoxIgnoreReadOnly->Location = System::Drawing::Point(12, 230);
+			this->checkBoxIgnoreReadOnly->Location = System::Drawing::Point(6, 65);
 			this->checkBoxIgnoreReadOnly->Name = L"checkBoxIgnoreReadOnly";
 			this->checkBoxIgnoreReadOnly->Size = System::Drawing::Size(147, 17);
-			this->checkBoxIgnoreReadOnly->TabIndex = 8;
+			this->checkBoxIgnoreReadOnly->TabIndex = 3;
 			this->checkBoxIgnoreReadOnly->Text = L"Ignore \'read-only\' attribute";
-			this->toolTipPreferences->SetToolTip(this->checkBoxIgnoreReadOnly, resources->GetString(L"checkBoxIgnoreReadOnly.ToolTip"));
+			this->toolTipPreferences->SetToolTip(this->checkBoxIgnoreReadOnly, L"Ignore the \'read-only\' attribute of files during operations.\r\n\r\nTakes effect duri"
+				L"ng:\r\n - input file deletion (--delete-input-file)\r\n - output file replacement (-"
+				L"f, --force).");
 			this->checkBoxIgnoreReadOnly->UseVisualStyleBackColor = true;
-			this->checkBoxIgnoreReadOnly->Visible = false;
 			// 
 			// buttonOkPreferences
 			// 
 			this->buttonOkPreferences->Anchor = System::Windows::Forms::AnchorStyles::Bottom;
-			this->buttonOkPreferences->Location = System::Drawing::Point(105, 256);
+			this->buttonOkPreferences->Location = System::Drawing::Point(105, 303);
 			this->buttonOkPreferences->Name = L"buttonOkPreferences";
 			this->buttonOkPreferences->Size = System::Drawing::Size(75, 23);
-			this->buttonOkPreferences->TabIndex = 9;
+			this->buttonOkPreferences->TabIndex = 3;
 			this->buttonOkPreferences->Text = L"OK";
 			this->buttonOkPreferences->UseVisualStyleBackColor = true;
 			this->buttonOkPreferences->Click += gcnew System::EventHandler(this, &Preferences::buttonOkPreferences_Click);
@@ -180,10 +186,10 @@ namespace FLACfrontend {
 			// checkBoxDoNotAddDuplicatesToList
 			// 
 			this->checkBoxDoNotAddDuplicatesToList->AutoSize = true;
-			this->checkBoxDoNotAddDuplicatesToList->Location = System::Drawing::Point(12, 81);
+			this->checkBoxDoNotAddDuplicatesToList->Location = System::Drawing::Point(6, 19);
 			this->checkBoxDoNotAddDuplicatesToList->Name = L"checkBoxDoNotAddDuplicatesToList";
 			this->checkBoxDoNotAddDuplicatesToList->Size = System::Drawing::Size(185, 17);
-			this->checkBoxDoNotAddDuplicatesToList->TabIndex = 4;
+			this->checkBoxDoNotAddDuplicatesToList->TabIndex = 0;
 			this->checkBoxDoNotAddDuplicatesToList->Text = L"Do not add files already in the List";
 			this->toolTipPreferences->SetToolTip(this->checkBoxDoNotAddDuplicatesToList, L"If enabled, a file path already present in the list will not be added again.\r\nFil"
 				L"es with the same name in different folders are not affected.");
@@ -208,19 +214,19 @@ namespace FLACfrontend {
 				L"Idle", L"BelowNormal", L"Normal",
 					L"AboveNormal", L"High"
 			});
-			this->comboBoxProcessPriority->Location = System::Drawing::Point(99, 200);
+			this->comboBoxProcessPriority->Location = System::Drawing::Point(93, 16);
 			this->comboBoxProcessPriority->Name = L"comboBoxProcessPriority";
-			this->comboBoxProcessPriority->Size = System::Drawing::Size(142, 21);
-			this->comboBoxProcessPriority->TabIndex = 7;
+			this->comboBoxProcessPriority->Size = System::Drawing::Size(161, 21);
+			this->comboBoxProcessPriority->TabIndex = 1;
 			this->toolTipPreferences->SetToolTip(this->comboBoxProcessPriority, resources->GetString(L"comboBoxProcessPriority.ToolTip"));
 			// 
 			// labelProcessPriority
 			// 
 			this->labelProcessPriority->AutoSize = true;
-			this->labelProcessPriority->Location = System::Drawing::Point(12, 203);
+			this->labelProcessPriority->Location = System::Drawing::Point(6, 20);
 			this->labelProcessPriority->Name = L"labelProcessPriority";
 			this->labelProcessPriority->Size = System::Drawing::Size(81, 13);
-			this->labelProcessPriority->TabIndex = 6;
+			this->labelProcessPriority->TabIndex = 0;
 			this->labelProcessPriority->Text = L"Process priority:";
 			this->toolTipPreferences->SetToolTip(this->labelProcessPriority, resources->GetString(L"labelProcessPriority.ToolTip"));
 			// 
@@ -255,27 +261,47 @@ namespace FLACfrontend {
 			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Show_View_Tags_Button);
 			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Show_View_Tags_Window);
 			this->groupBoxPreferences_Tags->Controls->Add(this->checkBoxPreferences_Parallel_Tags_Reading);
-			this->groupBoxPreferences_Tags->Location = System::Drawing::Point(12, 104);
+			this->groupBoxPreferences_Tags->Location = System::Drawing::Point(12, 204);
 			this->groupBoxPreferences_Tags->Name = L"groupBoxPreferences_Tags";
 			this->groupBoxPreferences_Tags->Size = System::Drawing::Size(260, 90);
-			this->groupBoxPreferences_Tags->TabIndex = 5;
+			this->groupBoxPreferences_Tags->TabIndex = 2;
 			this->groupBoxPreferences_Tags->TabStop = false;
 			this->groupBoxPreferences_Tags->Text = L"Tags";
+			// 
+			// groupBoxPreferences_Processing
+			// 
+			this->groupBoxPreferences_Processing->Controls->Add(this->labelProcessPriority);
+			this->groupBoxPreferences_Processing->Controls->Add(this->comboBoxProcessPriority);
+			this->groupBoxPreferences_Processing->Controls->Add(this->checkBoxDontPreserveTimestampsPermissions);
+			this->groupBoxPreferences_Processing->Controls->Add(this->checkBoxIgnoreReadOnly);
+			this->groupBoxPreferences_Processing->Location = System::Drawing::Point(12, 108);
+			this->groupBoxPreferences_Processing->Name = L"groupBoxPreferences_Processing";
+			this->groupBoxPreferences_Processing->Size = System::Drawing::Size(260, 90);
+			this->groupBoxPreferences_Processing->TabIndex = 1;
+			this->groupBoxPreferences_Processing->TabStop = false;
+			this->groupBoxPreferences_Processing->Text = L"Processing";
+			// 
+			// groupBoxPreferences_General
+			// 
+			this->groupBoxPreferences_General->Controls->Add(this->checkBoxDoNotAddDuplicatesToList);
+			this->groupBoxPreferences_General->Controls->Add(this->checkBoxSaveCommandLineHistory);
+			this->groupBoxPreferences_General->Controls->Add(this->numericUpDownCommandLineHistoryLimit);
+			this->groupBoxPreferences_General->Controls->Add(this->checkBoxCheckForUpdatesOnStartup);
+			this->groupBoxPreferences_General->Location = System::Drawing::Point(12, 12);
+			this->groupBoxPreferences_General->Name = L"groupBoxPreferences_General";
+			this->groupBoxPreferences_General->Size = System::Drawing::Size(260, 90);
+			this->groupBoxPreferences_General->TabIndex = 0;
+			this->groupBoxPreferences_General->TabStop = false;
+			this->groupBoxPreferences_General->Text = L"General";
 			// 
 			// Preferences
 			// 
 			this->AutoScaleDimensions = System::Drawing::SizeF(6, 13);
 			this->AutoScaleMode = System::Windows::Forms::AutoScaleMode::Font;
-			this->ClientSize = System::Drawing::Size(284, 289);
-			this->Controls->Add(this->checkBoxCheckForUpdatesOnStartup);
-			this->Controls->Add(this->checkBoxDontPreserveTimestampsPermissions);
-			this->Controls->Add(this->checkBoxSaveCommandLineHistory);
-			this->Controls->Add(this->numericUpDownCommandLineHistoryLimit);
-			this->Controls->Add(this->checkBoxDoNotAddDuplicatesToList);
+			this->ClientSize = System::Drawing::Size(284, 336);
+			this->Controls->Add(this->groupBoxPreferences_General);
+			this->Controls->Add(this->groupBoxPreferences_Processing);
 			this->Controls->Add(this->groupBoxPreferences_Tags);
-			this->Controls->Add(this->labelProcessPriority);
-			this->Controls->Add(this->comboBoxProcessPriority);
-			this->Controls->Add(this->checkBoxIgnoreReadOnly);
 			this->Controls->Add(this->buttonOkPreferences);
 			this->FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedSingle;
 			this->Icon = (cli::safe_cast<System::Drawing::Icon^>(resources->GetObject(L"$this.Icon")));
@@ -286,8 +312,11 @@ namespace FLACfrontend {
 			(cli::safe_cast<System::ComponentModel::ISupportInitialize^>(this->numericUpDownCommandLineHistoryLimit))->EndInit();
 			this->groupBoxPreferences_Tags->ResumeLayout(false);
 			this->groupBoxPreferences_Tags->PerformLayout();
+			this->groupBoxPreferences_Processing->ResumeLayout(false);
+			this->groupBoxPreferences_Processing->PerformLayout();
+			this->groupBoxPreferences_General->ResumeLayout(false);
+			this->groupBoxPreferences_General->PerformLayout();
 			this->ResumeLayout(false);
-			this->PerformLayout();
 
 		}
 #pragma endregion

@@ -1069,21 +1069,19 @@ namespace FLACfrontend {
 			writer->WriteLine("NoPadding: " + checkBoxNoPadding->Checked.ToString());
 			//writer->WriteLine("ExactRice: " + checkBoxExactRice->Checked.ToString());
 			//writer->WriteLine("RiceParameterSearch: " + checkBoxRiceParameterSearch->Checked.ToString());
-			writer->WriteLine("Overwrite: " + checkBoxOverwrite->Checked.ToString());
-			writer->WriteLine("CheckForUpdatesOnStartup: " + this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked.ToString());
-			writer->WriteLine("IgnoredVersion: " + ignoredVersion);
-			writer->WriteLine("DontPreserveTimestampsPermissions: " + this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked.ToString());
-			writer->WriteLine("DoNotAddDuplicatesToList: " + this->PreferencesDialog->checkBoxDoNotAddDuplicatesToList->Checked.ToString());
-			writer->WriteLine("ProcessPriority: " + this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex.ToString());
-			writer->WriteLine("ShowViewTagsButton: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked.ToString());
-			writer->WriteLine("ShowViewTagsWindow: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked.ToString());
-			writer->WriteLine("ParallelTagsReading: " + this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked.ToString());
-
 			if (!String::IsNullOrEmpty(lastOutputDirectory)) {
 				writer->WriteLine("LastOutputDirectory: " + lastOutputDirectory);
 			}
-
-			//writer->WriteLine("IgnoreReadOnly: " + this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked.ToString());
+			writer->WriteLine("Overwrite: " + checkBoxOverwrite->Checked.ToString());
+			writer->WriteLine("DoNotAddDuplicatesToList: " + this->PreferencesDialog->checkBoxDoNotAddDuplicatesToList->Checked.ToString());
+			writer->WriteLine("CheckForUpdatesOnStartup: " + this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked.ToString());
+			writer->WriteLine("IgnoredVersion: " + ignoredVersion);
+			writer->WriteLine("ProcessPriority: " + this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex.ToString());
+			writer->WriteLine("DontPreserveTimestampsPermissions: " + this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked.ToString());
+			writer->WriteLine("IgnoreReadOnly: " + this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked.ToString());
+			writer->WriteLine("ShowViewTagsButton: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked.ToString());
+			writer->WriteLine("ShowViewTagsWindow: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked.ToString());
+			writer->WriteLine("ParallelTagsReading: " + this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked.ToString());
 			writer->WriteLine("EnableCommandLine: " + checkCommandLine->Checked.ToString());
 			writer->WriteLine("SaveCommandLineHistory: " + this->PreferencesDialog->checkBoxSaveCommandLineHistory->Checked.ToString());
 			writer->WriteLine("CommandLineHistoryLimit: " + this->PreferencesDialog->numericUpDownCommandLineHistoryLimit->Value.ToString());
@@ -1200,9 +1198,19 @@ namespace FLACfrontend {
 					//    bool b = false;
 					//    if (Boolean::TryParse(value, b)) checkBoxRiceParameterSearch->Checked = b;
 					//}
+					else if (key == "LastOutputDirectory") {
+						// Restore the last output directory for the folder browser dialog.
+						if (!String::IsNullOrEmpty(value) && Directory::Exists(value)) {
+							lastOutputDirectory = value;
+						}
+					}
 					else if (key == "Overwrite") {
 						bool b = false;
 						if (Boolean::TryParse(value, b)) checkBoxOverwrite->Checked = b;
+					}
+					else if (key == "DoNotAddDuplicatesToList") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxDoNotAddDuplicatesToList->Checked = b;
 					}
 					else if (key == "CheckForUpdatesOnStartup") {
 						bool b = false;
@@ -1211,18 +1219,34 @@ namespace FLACfrontend {
 					else if (key == "IgnoredVersion") {
 						ignoredVersion = value;
 					}
+					else if (key == "ProcessPriority") {
+						int idx = 0;
+						if (Int32::TryParse(value, idx)) {
+							if (idx >= 0 && idx < this->PreferencesDialog->comboBoxProcessPriority->Items->Count) {
+								this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex = idx;
+							}
+						}
+					}
 					else if (key == "DontPreserveTimestampsPermissions") {
 						bool b = false;
 						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked = b;
 					}
-					else if (key == "DoNotAddDuplicatesToList") {
+					else if (key == "IgnoreReadOnly") {
 						bool b = false;
-						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxDoNotAddDuplicatesToList->Checked = b;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked = b;
 					}
-					//else if (key == "IgnoreReadOnly") {
-					//    bool b = false;
-					//    if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked = b;
-					//}
+					else if (key == "ShowViewTagsButton") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked = b;
+					}
+					else if (key == "ShowViewTagsWindow") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked = b;
+					}
+					else if (key == "ParallelTagsReading") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked = b;
+					}
 					else if (key == "EnableCommandLine") {
 						bool b = false;
 						if (Boolean::TryParse(value, b)) checkCommandLine->Checked = b;
@@ -1245,32 +1269,6 @@ namespace FLACfrontend {
 					}
 					else if (key == "CommandLineHistory" && PreferencesDialog->checkBoxSaveCommandLineHistory->Checked) {
 						comboBoxCommandLine->Items->Add(value);
-					}
-					else if (key == "ProcessPriority") {
-						int idx = 0;
-						if (Int32::TryParse(value, idx)) {
-							if (idx >= 0 && idx < this->PreferencesDialog->comboBoxProcessPriority->Items->Count) {
-								this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex = idx;
-							}
-						}
-					}
-					else if (key == "ShowViewTagsButton") {
-						bool b = false;
-						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked = b;
-					}
-					else if (key == "ShowViewTagsWindow") {
-						bool b = false;
-						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked = b;
-					}
-					else if (key == "ParallelTagsReading") {
-						bool b = false;
-						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked = b;
-					}
-					else if (key == "LastOutputDirectory") {
-						// Restore the last output directory for the folder browser dialog.
-						if (!String::IsNullOrEmpty(value) && Directory::Exists(value)) {
-							lastOutputDirectory = value;
-						}
 					}
 				}
 			}
@@ -1754,7 +1752,9 @@ namespace FLACfrontend {
 		if (checkBoxAddPrefix->Checked == true && !isCustomOutputDir) args += "--output-prefix=" + textBoxPrefixUser->Text + " ";
 		if (chkDeleteInput->Checked == true) args += "--delete-input-file ";
 		if (chkKeepForeign->Checked == true) args += "--keep-foreign-metadata ";
-		if (chkOggFlac->Checked == true) { args += "--ogg "; ext = ".oga"; }
+		if (chkOggFlac->Checked == true) {
+			args += "--ogg "; ext = ".oga";
+		}
 		if (chkIgnoreChunkSize->Checked == true) args += "--ignore-chunk-sizes ";
 		if (checkCuesheet->Checked == true && !String::IsNullOrEmpty(txtCuesheet->Text)) args += "--cuesheet \"" + txtCuesheet->Text + "\" ";
 		if (this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked == true) args += "--no-preserve-modtime ";
@@ -2058,8 +2058,11 @@ namespace FLACfrontend {
 					p->StartInfo->Arguments = fileArgs + "-o \"" + outputPath + "\" \"" + filePath + "\"";
 					p->StartInfo->UseShellExecute = false;
 					p->Start();
-					try { p->PriorityClass = GetSelectedPriority(); }
-					catch (Exception^) {}
+					try {
+						p->PriorityClass = GetSelectedPriority();
+					}
+					catch (Exception^) {
+					}
 					p->WaitForExit();
 
 					if (p->ExitCode == 0) {
@@ -2084,8 +2087,11 @@ namespace FLACfrontend {
 				p->StartInfo->Arguments = groupArgs + fileListStr;
 				p->StartInfo->UseShellExecute = false;
 				p->Start();
-				try { p->PriorityClass = GetSelectedPriority(); }
-				catch (Exception^) {}
+				try {
+					p->PriorityClass = GetSelectedPriority();
+				}
+				catch (Exception^) {
+				}
 				p->WaitForExit();
 
 				if (p->ExitCode == 0) {
@@ -2106,8 +2112,11 @@ namespace FLACfrontend {
 					p->StartInfo->Arguments = args + "--replay-gain \"" + filePath + "\"";
 					p->StartInfo->UseShellExecute = false;
 					p->Start();
-					try { p->PriorityClass = GetSelectedPriority(); }
-					catch (Exception^) {}
+					try {
+						p->PriorityClass = GetSelectedPriority();
+					}
+					catch (Exception^) {
+					}
 					p->WaitForExit();
 
 					if (p->ExitCode == 0) {
@@ -2127,8 +2136,11 @@ namespace FLACfrontend {
 						p->StartInfo->Arguments = currentBatchArgs;
 						p->StartInfo->UseShellExecute = false;
 						p->Start();
-						try { p->PriorityClass = GetSelectedPriority(); }
-						catch (Exception^) {}
+						try {
+							p->PriorityClass = GetSelectedPriority();
+						}
+						catch (Exception^) {
+						}
 						p->WaitForExit();
 
 						if (p->ExitCode != 0) {
@@ -2145,8 +2157,11 @@ namespace FLACfrontend {
 					p->StartInfo->Arguments = currentBatchArgs;
 					p->StartInfo->UseShellExecute = false;
 					p->Start();
-					try { p->PriorityClass = GetSelectedPriority(); }
-					catch (Exception^) {}
+					try {
+						p->PriorityClass = GetSelectedPriority();
+					}
+					catch (Exception^) {
+					}
 					p->WaitForExit();
 
 					if (p->ExitCode != 0) {
@@ -2191,8 +2206,11 @@ namespace FLACfrontend {
 				pMeta->StartInfo->Arguments = metaFileArgs;
 				pMeta->StartInfo->UseShellExecute = false;
 				pMeta->Start();
-				try { pMeta->PriorityClass = GetSelectedPriority(); }
-				catch (Exception^) {}
+				try {
+					pMeta->PriorityClass = GetSelectedPriority();
+				}
+				catch (Exception^) {
+				}
 				pMeta->WaitForExit();
 				delete pMeta;
 			}
@@ -2424,8 +2442,11 @@ namespace FLACfrontend {
 				p->StartInfo->Arguments = args + "-o \"" + outputPath + "\" \"" + filePath + "\"";
 				p->StartInfo->UseShellExecute = false;
 				p->Start();
-				try { p->PriorityClass = GetSelectedPriority(); }
-				catch (Exception^) {}
+				try {
+					p->PriorityClass = GetSelectedPriority();
+				}
+				catch (Exception^) {
+				}
 				p->WaitForExit();
 				delete p;
 			}
@@ -2442,8 +2463,11 @@ namespace FLACfrontend {
 					p->StartInfo->Arguments = currentBatchArgs;
 					p->StartInfo->UseShellExecute = false;
 					p->Start();
-					try { p->PriorityClass = GetSelectedPriority(); }
-					catch (Exception^) {}
+					try {
+						p->PriorityClass = GetSelectedPriority();
+					}
+					catch (Exception^) {
+					}
 					p->WaitForExit();
 					delete p;
 					currentBatchArgs = args;
@@ -2456,8 +2480,11 @@ namespace FLACfrontend {
 				p->StartInfo->Arguments = currentBatchArgs;
 				p->StartInfo->UseShellExecute = false;
 				p->Start();
-				try { p->PriorityClass = GetSelectedPriority(); }
-				catch (Exception^) {}
+				try {
+					p->PriorityClass = GetSelectedPriority();
+				}
+				catch (Exception^) {
+				}
 				p->WaitForExit();
 				delete p;
 			}
@@ -2512,8 +2539,11 @@ namespace FLACfrontend {
 				p->StartInfo->Arguments = currentBatchArgs;
 				p->StartInfo->UseShellExecute = false;
 				p->Start();
-				try { p->PriorityClass = GetSelectedPriority(); }
-				catch (Exception^) {}
+				try {
+					p->PriorityClass = GetSelectedPriority();
+				}
+				catch (Exception^) {
+				}
 				p->WaitForExit();
 				delete p;
 				currentBatchArgs = args;
@@ -2526,8 +2556,11 @@ namespace FLACfrontend {
 			p->StartInfo->Arguments = currentBatchArgs;
 			p->StartInfo->UseShellExecute = false;
 			p->Start();
-			try { p->PriorityClass = GetSelectedPriority(); }
-			catch (Exception^) {}
+			try {
+				p->PriorityClass = GetSelectedPriority();
+			}
+			catch (Exception^) {
+			}
 			p->WaitForExit();
 			delete p;
 		}
@@ -2578,8 +2611,11 @@ namespace FLACfrontend {
 				p->StartInfo->Arguments = currentBatchArgs;
 				p->StartInfo->UseShellExecute = false;
 				p->Start();
-				try { p->PriorityClass = GetSelectedPriority(); }
-				catch (Exception^) {}
+				try {
+					p->PriorityClass = GetSelectedPriority();
+				}
+				catch (Exception^) {
+				}
 				p->WaitForExit();
 				delete p;
 				currentBatchArgs = args;
@@ -2592,8 +2628,11 @@ namespace FLACfrontend {
 			p->StartInfo->Arguments = currentBatchArgs;
 			p->StartInfo->UseShellExecute = false;
 			p->Start();
-			try { p->PriorityClass = GetSelectedPriority(); }
-			catch (Exception^) {}
+			try {
+				p->PriorityClass = GetSelectedPriority();
+			}
+			catch (Exception^) {
+			}
 			p->WaitForExit();
 			delete p;
 		}
@@ -2697,7 +2736,9 @@ namespace FLACfrontend {
 				}
 			}
 		}
-		finally { this->Cursor = Cursors::Default; }
+		finally {
+			this->Cursor = Cursors::Default;
+		}
 
 		int totalSkipped = skippedByPermissions->Count + skippedByOther->Count;
 		if (totalSkipped > 0) {
