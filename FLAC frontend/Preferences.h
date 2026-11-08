@@ -301,17 +301,15 @@ namespace FLACfrontend {
 		// Enable the limit editor only when history saving is active.
 		numericUpDownCommandLineHistoryLimit->Enabled = checkBoxSaveCommandLineHistory->Checked;
 	}
-
-	private: System::Void buttonOkPreferences_Click(System::Object^ sender, System::EventArgs^ e)
-	{
-		this->DialogResult = ::DialogResult::OK;
-		this->Close();
-	}
-
 	private: System::Void checkBoxPreferences_Show_View_Tags_Button_CheckedChanged(System::Object^ sender, System::EventArgs^ e)
 	{
 		// Notify Form1 so it can show/hide the "View tags" button.
 		ShowViewTagsButtonChanged(this, EventArgs::Empty);
+	}
+	private: System::Void buttonOkPreferences_Click(System::Object^ sender, System::EventArgs^ e)
+	{
+		this->DialogResult = ::DialogResult::OK;
+		this->Close();
 	}
 	};
 }
