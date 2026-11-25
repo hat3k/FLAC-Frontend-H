@@ -213,7 +213,13 @@ namespace FLACfrontend {
 	/// (TITLE, ARTIST, ALBUM, DATE, TRACKNUMBER, ...) so that album grouping
 	/// and ReplayGain logic work identically for every format.
 	///
-	/// Windows XP / .NET 2.0 compatible. All methods are static.
+	/// TARGET FRAMEWORK: .NET Framework 4.0 (the last version supported by
+	/// Windows XP SP3). NOT .NET 2.0/3.5: System::Threading::Tasks::Parallel
+	/// and String::IsNullOrWhiteSpace require 4.0. When building with VS2012
+	/// or later, the XP-compatible platform toolset (v110_xp / v120_xp / ...)
+	/// must be selected, otherwise the CRT will not load on XP.
+	/// All methods are static.
+	///
 	/// Bypasses MAX_PATH (260 char) limitations using Win32 CreateFileW
 	/// and pure-string path helpers (no BCL path normalization).
 	///
@@ -359,8 +365,8 @@ namespace FLACfrontend {
 		}
 
 		/// <summary>
-		/// Recursively lists all files under 'dir' using Win32 FindFirstFileW /
-		/// FindNextFileW with the "\\?\"-prefixed path. Unlike
+		/// Lists all files under 'dir' using Win32 FindFirstFileW / FindNextFileW
+		/// with the "\\?\"-prefixed path. Unlike
 		/// Directory::GetFiles(SearchOption.AllDirectories) this:
 		///   - descends into folders whose names contain trailing spaces/dots
 		///     (torrent-style names created via the NT API);
@@ -370,56 +376,79 @@ namespace FLACfrontend {
 		///     error) and enumeration continues;
 		///   - does not follow directory reparse points (junctions/symlinks),
 		///     same as the BCL recursive enumeration.
+		///
+		/// The walk is ITERATIVE (explicit heap stack), not recursive: a
+		/// pathological directory tree could overflow the 1 MB thread stack
+		/// on Windows XP, and a stack overflow cannot be caught in managed code.
+		/// The visit order is identical to the previous recursive version.
+		///
 		/// Returned paths are RAW user paths (no "\\?\" prefix), so they can be
 		/// displayed and processed as usual.
 		/// </summary>
 		static void CollectFilesRecursive(String^ dir, List<String^>^ files, List<String^>^ skippedByPermissions, List<String^>^ skippedByOther)
 		{
 			if (String::IsNullOrEmpty(dir) || files == nullptr) return;
-
-			// "\\?\"-prefixed search root: "...\dir\*" (or "...\*" for "Z:\").
-			String^ prepared = PreparePathForIo(dir);
-			String^ searchPattern =
-				prepared->EndsWith(L"\\") ? prepared + L"*" : prepared + L"\\*";
-
-			FindDataW fd;
-			IntPtr h = NativeFindFirstFile(searchPattern, fd);
-			if (h == IntPtr(-1))
+			// Work item: Key = path, Value = true  -> directory to scan,
+			//                             false -> file to add.
+			// A file entry is pushed as a work item too (instead of being added
+			// immediately) so that the depth-first visit order stays exactly
+			// the same as with recursion.
+			System::Collections::Generic::Stack<KeyValuePair<String^, bool>>^ pending =
+				gcnew System::Collections::Generic::Stack<KeyValuePair<String^, bool>>();
+			pending->Push(KeyValuePair<String^, bool>(dir, true));
+			// Reused for every directory to avoid one allocation per folder
+			// on large trees (100k+ files).
+			List<KeyValuePair<String^, bool>>^ entries =
+				gcnew List<KeyValuePair<String^, bool>>();
+			while (pending->Count > 0)
 			{
-				int err = Marshal::GetLastWin32Error();
-				if (err == 5)                       // ERROR_ACCESS_DENIED
-					skippedByPermissions->Add(dir);
-				else if (err != 2 && err != 18)     // 2/18 = empty dir, not an error
-					skippedByOther->Add(dir);
-				return;
-			}
-
-			try
-			{
-				do
+				KeyValuePair<String^, bool> item = pending->Pop();
+				if (!item.Value)
 				{
-					String^ name = fd.cFileName;
-					if (name == L"." || name == L"..") continue;
-
-					bool isDirectory =
-						(fd.dwFileAttributes & 0x00000010u) != 0u; // FILE_ATTRIBUTE_DIRECTORY
-
-					if (isDirectory && (fd.dwFileAttributes & 0x00000400u) != 0u)
-						continue;   // FILE_ATTRIBUTE_REPARSE_POINT: skip junctions
-
-					String^ fullPath =
-						dir->EndsWith(L"\\") ? dir + name : dir + L"\\" + name;
-
-					if (isDirectory)
-						CollectFilesRecursive(fullPath, files, skippedByPermissions, skippedByOther);
-					else
-						files->Add(fullPath);
-
-				} while (NativeFindNextFile(h, fd));
-			}
-			finally
-			{
-				NativeFindClose(h);
+					files->Add(item.Key);
+					continue;
+				}
+				String^ current = item.Key;
+				// "\\?\"-prefixed search root: "...\dir\*" (or "...\*" for "Z:\").
+				String^ prepared = PreparePathForIo(current);
+				String^ searchPattern =
+					prepared->EndsWith(L"\\") ? prepared + L"*" : prepared + L"\\*";
+				FindDataW fd;
+				IntPtr h = NativeFindFirstFile(searchPattern, fd);
+				if (h == IntPtr(-1))
+				{
+					int err = Marshal::GetLastWin32Error();
+					if (err == 5)                       // ERROR_ACCESS_DENIED
+						skippedByPermissions->Add(current);
+					else if (err != 2 && err != 18)     // 2/18 = empty dir, not an error
+						skippedByOther->Add(current);
+					continue;
+				}
+				try
+				{
+					entries->Clear();
+					do
+					{
+						String^ name = fd.cFileName;
+						if (name == L"." || name == L"..") continue;
+						bool isDirectory =
+							(fd.dwFileAttributes & 0x00000010u) != 0u; // FILE_ATTRIBUTE_DIRECTORY
+						if (isDirectory && (fd.dwFileAttributes & 0x00000400u) != 0u)
+							continue;   // FILE_ATTRIBUTE_REPARSE_POINT: skip junctions
+						String^ fullPath =
+							current->EndsWith(L"\\") ? current + name : current + L"\\" + name;
+						entries->Add(KeyValuePair<String^, bool>(fullPath, isDirectory));
+					} while (NativeFindNextFile(h, fd));
+					// Push in reverse: the first enumerated entry is popped first,
+					// and a subdirectory expands on top of its parent's remaining
+					// entries - exactly what the recursive call used to do.
+					for (int i = entries->Count - 1; i >= 0; i--)
+						pending->Push(entries[i]);
+				}
+				finally
+				{
+					NativeFindClose(h);
+				}
 			}
 		}
 
@@ -1793,11 +1822,32 @@ namespace FLACfrontend {
 		// =====================================================================
 
 		/// <summary>
-		/// Decodes a byte range as UTF-8, falling back to Windows-1252
-		/// (the historical RIFF INFO encoding) when the bytes are not valid
-		/// UTF-8 or contain U+FFFD padding. CP1252 is used explicitly instead
-		/// of Encoding::Default so that non-Western locales do not produce
-		/// mojibake for legacy Latin-1 tags. Never throws.
+		/// Decodes a byte range as UTF-8, falling back to a legacy single-byte
+		/// code page when the bytes are not valid UTF-8 or contain U+FFFD
+		/// padding.
+		///
+		/// Fallback order:
+		///   1. Strict UTF-8 (0..3 trailing bytes trimmed).
+		///   2. System ANSI code page, accepted only when the result looks
+		///      plausible. RIFF INFO is historically written in the code page
+		///      of the machine that created the file, so on a Russian Windows XP
+		///      box (ACP 1251) Cyrillic tags are CP1251 and decoding them as
+		///      CP1252 yields mojibake ("Привет" -> "Ïðèâåò").
+		///   3. Windows-1252 - the documented default for Western RIFF INFO.
+		///
+		/// Plausibility checks for step 2 (heuristic, not a language detector):
+		///   - strict decoding: a byte undefined in the code page (e.g. 0x98 in
+		///     CP1251) throws and disqualifies the candidate;
+		///   - no C1 control characters in the result;
+		///   - for single-byte code pages only: no Latin letter glued to a
+		///     Cyrillic/Greek/Hebrew/Arabic/Thai letter inside one word
+		///     ("Motцrhead" instead of "Motörhead"). Latin-with-diacritics code
+		///     pages (1250/1254/1257) legitimately mix with ASCII and are not
+		///     penalised; DBCS code pages (932/936/949/950) are excluded too.
+		///
+		/// Known limitation: text made ENTIRELY of high-byte Latin-1 letters
+		/// (e.g. "ÆØÅ") is indistinguishable from Cyrillic by byte statistics
+		/// alone and will be decoded with the ACP. Never throws.
 		/// </summary>
 		static String^ DecodeAnsiOrUtf8(array<Byte>^ data, int offset, int length)
 		{
@@ -1819,9 +1869,56 @@ namespace FLACfrontend {
 				}
 				catch (Exception^) { /* try trimming one more byte */ }
 			}
-
-			// 2. Not valid UTF-8 (or all candidates contained U+FFFD). Fall back to
-			//    Windows-1252, the historical RIFF INFO encoding.
+			// 2. System ANSI code page, with plausibility checks.
+			try
+			{
+				// On .NET Framework Encoding::Default is the system ANSI code
+				// page (GetACP), NOT UTF-8 as it is on .NET Core.
+				int acp = Encoding::Default->CodePage;
+				if (acp != 1252 && acp != 65001)
+				{
+					// Strict decoding throws on bytes undefined in this code page.
+					Encoding^ acpEnc = Encoding::GetEncoding(
+						acp,
+						EncoderFallback::ExceptionFallback,
+						DecoderFallback::ExceptionFallback);
+					String^ acpText = acpEnc->GetString(data, offset, length);
+					bool plausible = true;
+					for (int i = 0; i < acpText->Length; i++)
+					{
+						wchar_t c = acpText[i];
+						// C1 controls never appear in real tag text.
+						if (c >= 0x0080 && c <= 0x009F) { plausible = false; break; }
+					}
+					if (plausible && acpEnc->IsSingleByte)
+					{
+						for (int i = 0; i + 1 < acpText->Length; i++)
+						{
+							wchar_t a = acpText[i];
+							wchar_t b = acpText[i + 1];
+							bool aLatin = (a >= L'A' && a <= L'Z') || (a >= L'a' && a <= L'z');
+							bool bLatin = (b >= L'A' && b <= L'Z') || (b >= L'a' && b <= L'z');
+							// Non-Latin scripts: Greek, Cyrillic, Armenian, Hebrew,
+							// Arabic (0x0370-0x06FF) and Thai (0x0E00-0x0E7F).
+							bool aOther = ((a >= 0x0370 && a <= 0x06FF) || (a >= 0x0E00 && a <= 0x0E7F))
+								&& Char::IsLetter(a);
+							bool bOther = ((b >= 0x0370 && b <= 0x06FF) || (b >= 0x0E00 && b <= 0x0E7F))
+								&& Char::IsLetter(b);
+							if ((aLatin && bOther) || (aOther && bLatin))
+							{
+								plausible = false;
+								break;
+							}
+						}
+					}
+					if (plausible)
+						return acpText;
+				}
+			}
+			catch (Exception^) { /* ACP unavailable, or bytes undefined in it */ }
+			// 3. Not valid UTF-8 and the ACP result is implausible (or ACP is
+			//    1252 itself). Fall back to Windows-1252, the historical RIFF
+			//    INFO encoding.
 			try
 			{
 				return gcnew String(Encoding::GetEncoding(1252)->GetChars(data, offset, length));
