@@ -14,7 +14,6 @@
 #include <ShObjIdl.h>
 #include <ShTypes.h>
 #include <shlobj.h>
-#include <shlwapi.h>
 
 // 4. Link libraries needed by the native calls in ExtractPathsFromShellIdList:
 #pragma comment(lib, "shell32.lib") // shell32 -> SHGetDesktopFolder, SHGetPathFromIDListW
@@ -1353,16 +1352,38 @@ namespace FLACfrontend {
 		return nullptr;
 	}
 	private: System::String^ GetFlacVersion() {
-		Process^ p = gcnew Process();
-		p->StartInfo->FileName = "tools/flac.exe";
-		p->StartInfo->Arguments = "--version";
-		p->StartInfo->UseShellExecute = false;
-		p->StartInfo->RedirectStandardOutput = true;
-		p->StartInfo->CreateNoWindow = true;
-		p->Start();
-		String^ output = p->StandardOutput->ReadToEnd();
-		p->WaitForExit();
-		return output->Trim();
+		// 'About' must never crash the application: tools/flac.exe may be
+		// missing, locked, blocked by antivirus, or fail to start for any
+		// reason. Returns nullptr when the version cannot be obtained;
+		// the caller decides how to present that.
+		Process^ p = nullptr;
+		try {
+			if (!File::Exists("tools/flac.exe")) {
+				return nullptr;
+			}
+			p = gcnew Process();
+			p->StartInfo->FileName = "tools/flac.exe";
+			p->StartInfo->Arguments = "--version";
+			p->StartInfo->UseShellExecute = false;
+			p->StartInfo->RedirectStandardOutput = true;
+			p->StartInfo->CreateNoWindow = true;
+			p->Start();
+			String^ output = p->StandardOutput->ReadToEnd();
+			p->WaitForExit();
+			if (String::IsNullOrEmpty(output)) {
+				return nullptr;
+			}
+			return output->Trim();
+		}
+		catch (Exception^) {
+			// Any failure (Win32Exception, IOException, ...) is non-fatal here.
+			return nullptr;
+		}
+		finally {
+			if (p != nullptr) {
+				delete p;
+			}
+		}
 	}
 	private: bool IsSupportedAudioFile(String^ path) {
 		if (String::IsNullOrEmpty(path)) return false;
@@ -1621,7 +1642,11 @@ namespace FLACfrontend {
 		ttHelp->Show("Place your mouse pointer over a specific option to get more information", btnHelp);
 	}
 	private: System::Void btnAbout_Click(System::Object^ sender, System::EventArgs^ e) {
+		// GetFlacVersion() never throws; nullptr means the tool is unavailable.
 		String^ flacVersion = GetFlacVersion();
+		if (String::IsNullOrEmpty(flacVersion)) {
+			flacVersion = "not available";
+		}
 		String^ message = "FLAC Frontend-H v" + this->programVersion + "\n"
 			"Using FLAC version: " + flacVersion + "\n\n"
 			"Do you want to visit project's homepage?\n"
@@ -1635,7 +1660,16 @@ namespace FLACfrontend {
 			MessageBoxDefaultButton::Button1);
 
 		if (result == ::DialogResult::Yes) {
-			Process::Start("https://github.com/hat3k/FLAC-Frontend-H");
+			try {
+				Process::Start("https://github.com/hat3k/FLAC-Frontend-H");
+			}
+			catch (Exception^ ex) {
+				MessageBox::Show(
+					"Failed to open the browser:\n" + ex->Message,
+					"Error",
+					MessageBoxButtons::OK,
+					MessageBoxIcon::Error);
+			}
 		}
 	}
 
@@ -2780,7 +2814,6 @@ namespace FLACfrontend {
 	}
 	private: List<String^>^ ExtractPathsFromShellIdList(System::Windows::Forms::IDataObject^ data) {
 		List<String^>^ paths = gcnew List<String^>();
-
 		// Retrieve the raw CFSTR_SHELLIDLIST blob. Depending on how the shell rendered it,
 		// GetData returns either a MemoryStream or a byte array.
 		Object^ obj = data->GetData(L"Shell IDList Array");
@@ -2799,37 +2832,33 @@ namespace FLACfrontend {
 			bytes = dynamic_cast<array<Byte>^>(obj);
 		}
 		if (bytes == nullptr || bytes->Length < 8) return paths;
-
 		// Pin the managed buffer so the native PIDL pointers below stay valid.
 		cli::pin_ptr<Byte> pinned = &bytes[0];
 		Byte* pRaw = pinned;
 		const BYTE* pBase = pRaw;
-
 		// CIDA layout: UINT cidl, then UINT aoffset[cidl + 1].
 		UINT cidl = *(const UINT*)pBase;
 		if (cidl == 0) return paths;
-
-		// The offset table must fit entirely inside the blob:
-		//   header    = sizeof(UINT)                 (cidl)
-		//   offsets[] = (cidl + 1) * sizeof(UINT)    (aoffset[0..cidl])
-		// Without this check a corrupted / truncated CIDA would make us
-		// read past the end of the managed array.
+		// Bound cidl BEFORE any multiplication. On a 32-bit target
+		// (cidl + 1) * sizeof(UINT) can wrap around to a small value,
+		// which would defeat the size check and let us read aoffset[]
+		// past the end of the managed array.
+		// Required: sizeof(UINT) + (cidl + 1) * sizeof(UINT) <= bytes->Length
+		// Rewritten without overflow as: cidl < maxOffsets.
+		size_t maxOffsets = ((size_t)bytes->Length - sizeof(UINT)) / sizeof(UINT);
+		if ((size_t)cidl >= maxOffsets) return paths;
+		// Now the multiplication is guaranteed to fit and not to overflow.
 		size_t headerSize = sizeof(UINT) + ((size_t)cidl + 1) * sizeof(UINT);
-		if ((size_t)bytes->Length < headerSize) return paths;
-
 		const UINT* aoffset = (const UINT*)(pBase + sizeof(UINT));
-
 		// aoffset[0] -> absolute PIDL of the parent folder.
 		// Guard every offset: must be within bounds AND point past the CIDA header.
 		if ((size_t)aoffset[0] < headerSize || (size_t)aoffset[0] >= (size_t)bytes->Length) {
 			return paths;
 		}
 		LPCITEMIDLIST parentPidl = (LPCITEMIDLIST)(pBase + aoffset[0]);
-
 		String^ parentPath = nullptr;
 		IShellFolder* pDesktop = NULL;
 		IShellFolder* pParentFolder = NULL;
-
 		if (SUCCEEDED(SHGetDesktopFolder(&pDesktop))) {
 			// The try/finally must wrap everything after acquiring pDesktop,
 			// not just the child iteration loop. Otherwise, an OutOfMemoryException
@@ -2842,75 +2871,98 @@ namespace FLACfrontend {
 				}
 				else {
 					// Fallback for long parent paths on Windows XP.
+					//
+					// STRRET is decoded MANUALLY instead of calling StrRetToBufW:
+					// StrRetToBuf may take ownership of STRRET_WSTR::pOleStr and
+					// free it internally, so freeing it again here would be a
+					// double free (heap corruption). Handling all three STRRET
+					// forms ourselves makes ownership explicit: only WSTR owns
+					// memory, and we free it exactly once.
 					STRRET strret;
 					ZeroMemory(&strret, sizeof(strret));
 					if (SUCCEEDED(pDesktop->GetDisplayNameOf(parentPidl, SHGDN_FORPARSING, &strret))) {
-						// Wrap the managed allocation in its own try/finally to guarantee
-						// CoTaskMemFree is called even if gcnew throws OOM.
 						try {
-							array<WCHAR>^ parentBuf2 = gcnew array<WCHAR>(32768);
-							pin_ptr<WCHAR> pinnedParent = &parentBuf2[0];
-							if (SUCCEEDED(StrRetToBufW(&strret, parentPidl, pinnedParent, 32768))) {
-								parentPath = gcnew String(pinnedParent);
+							if (strret.uType == STRRET_WSTR) {
+								if (strret.pOleStr != NULL) {
+									parentPath = gcnew String(strret.pOleStr);
+								}
+							}
+							else if (strret.uType == STRRET_CSTR) {
+								// Inline ANSI buffer, owned by the struct: nothing to free.
+								parentPath = System::Runtime::InteropServices::Marshal::PtrToStringAnsi(
+									System::IntPtr((void*)strret.cStr));
+							}
+							else if (strret.uType == STRRET_OFFSET) {
+								// ANSI string stored inside the SHITEMID itself.
+								// The offset must stay inside the first item id.
+								if (strret.uOffset > 0 && strret.uOffset < parentPidl->mkid.cb) {
+									parentPath = System::Runtime::InteropServices::Marshal::PtrToStringAnsi(
+										System::IntPtr((void*)((char*)parentPidl + strret.uOffset)));
+								}
 							}
 						}
 						finally {
 							if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
 								CoTaskMemFree(strret.pOleStr);
+								strret.pOleStr = NULL;
 							}
 						}
 					}
 				}
-
 				// 2. Bind to the parent folder and iterate children.
 				if (SUCCEEDED(pDesktop->BindToObject(parentPidl, NULL, __uuidof(IShellFolder), (void**)&pParentFolder))) {
-					// Allocate the child-name buffer ONCE and reuse it for every child.
-					// This avoids one 64 KB allocation per file when many files are
-					// dropped at once. The buffer lives on the managed heap (not on the
-					// stack) to keep XP stack usage low. pin_ptr keeps it pinned for the
-					// whole loop so the native StrRetToBufW call sees a stable pointer.
-					array<WCHAR>^ nameBuf = gcnew array<WCHAR>(32768);
-					pin_ptr<WCHAR> pinnedName = &nameBuf[0];
-
 					for (UINT i = 1; i <= cidl; i++) {
 						// Also check against headerSize to prevent pointing into the
 						// CIDA header itself (protection against malformed CIDA).
 						if ((size_t)aoffset[i] < headerSize || (size_t)aoffset[i] >= (size_t)bytes->Length) {
 							continue;
 						}
-
 						LPCITEMIDLIST childPidl = (LPCITEMIDLIST)(pBase + aoffset[i]);
 						STRRET strret;
 						ZeroMemory(&strret, sizeof(strret));
-
 						if (SUCCEEDED(pParentFolder->GetDisplayNameOf(childPidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &strret))) {
-							// Wrap child processing in try/finally so strret.pOleStr is
-							// always freed, regardless of where an exception occurs.
+							String^ name = nullptr;
+							// Same manual STRRET decoding as for the parent folder:
+							// single owner of pOleStr, single CoTaskMemFree.
 							try {
-								if (SUCCEEDED(StrRetToBufW(&strret, childPidl, pinnedName, 32768))) {
-									String^ name = gcnew String(pinnedName);
-									String^ fullPath = nullptr;
-
-									if (name->IndexOf(L'\\') >= 0 || name->IndexOf(L':') >= 0) {
-										// Already returned as a full path.
-										fullPath = name;
+								if (strret.uType == STRRET_WSTR) {
+									if (strret.pOleStr != NULL) {
+										name = gcnew String(strret.pOleStr);
 									}
-									else if (parentPath != nullptr) {
-										// Bare file name: combine with the parent folder path.
-										// Account for a trailing backslash (e.g., CD-ROM root "D:\").
-										String^ sep = parentPath->EndsWith(L"\\") ? L"" : L"\\";
-										fullPath = parentPath + sep + name;
-									}
-
-									if (fullPath != nullptr) {
-										paths->Add(fullPath);
+								}
+								else if (strret.uType == STRRET_CSTR) {
+									name = System::Runtime::InteropServices::Marshal::PtrToStringAnsi(
+										System::IntPtr((void*)strret.cStr));
+								}
+								else if (strret.uType == STRRET_OFFSET) {
+									if (strret.uOffset > 0 && strret.uOffset < childPidl->mkid.cb) {
+										name = System::Runtime::InteropServices::Marshal::PtrToStringAnsi(
+											System::IntPtr((void*)((char*)childPidl + strret.uOffset)));
 									}
 								}
 							}
 							finally {
 								if (strret.uType == STRRET_WSTR && strret.pOleStr != NULL) {
 									CoTaskMemFree(strret.pOleStr);
+									strret.pOleStr = NULL;
 								}
+							}
+							if (String::IsNullOrEmpty(name)) {
+								continue;
+							}
+							String^ fullPath = nullptr;
+							if (name->IndexOf(L'\\') >= 0 || name->IndexOf(L':') >= 0) {
+								// Already returned as a full path.
+								fullPath = name;
+							}
+							else if (parentPath != nullptr) {
+								// Bare file name: combine with the parent folder path.
+								// Account for a trailing backslash (e.g., CD-ROM root "D:\").
+								String^ sep = parentPath->EndsWith(L"\\") ? L"" : L"\\";
+								fullPath = parentPath + sep + name;
+							}
+							if (fullPath != nullptr) {
+								paths->Add(fullPath);
 							}
 						}
 					}

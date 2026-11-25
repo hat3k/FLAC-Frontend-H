@@ -162,6 +162,7 @@ namespace FLACfrontend {
 			// checkBoxIgnoreReadOnly
 			// 
 			this->checkBoxIgnoreReadOnly->AutoSize = true;
+			this->checkBoxIgnoreReadOnly->Enabled = false;
 			this->checkBoxIgnoreReadOnly->Location = System::Drawing::Point(6, 65);
 			this->checkBoxIgnoreReadOnly->Name = L"checkBoxIgnoreReadOnly";
 			this->checkBoxIgnoreReadOnly->Size = System::Drawing::Size(147, 17);
