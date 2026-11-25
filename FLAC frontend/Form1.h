@@ -3075,21 +3075,22 @@ namespace FLACfrontend {
 			this->FormBorderStyle = System::Windows::Forms::FormBorderStyle::Sizable;
 			this->MaximizeBox = true;
 		}
-
-		if (!(File::Exists("tools/flac.exe"))) {
-			MessageBox::Show("flac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "FLAC not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
-			// exit(1);
-		}
-		if (!(File::Exists("tools/metaflac.exe"))) {
-			MessageBox::Show("metaflac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "metaflac not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
-			// exit(1);
-		}
 	}
 	private: System::Void Form1_Shown(System::Object^ sender, System::EventArgs^ e) {
 		this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->CheckedChanged += gcnew System::EventHandler(this, &FLACfrontend::Form1::checkBoxCheckForUpdatesOnStartup_CheckedChanged);
 
 		if (this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked) {
 			CheckForUpdate();
+		}
+		// Ensure the form is active and visible before showing MessageBox
+		this->Activate();
+		if (!(File::Exists("tools/flac.exe"))) {
+			MessageBox::Show(this, "flac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "FLAC not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
+			// exit(1);
+		}
+		if (!(File::Exists("tools/metaflac.exe"))) {
+			MessageBox::Show(this, "metaflac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "metaflac not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
+			// exit(1);
 		}
 	}
 	private: System::Void Form1_FormClosing(System::Object^ sender, System::Windows::Forms::FormClosingEventArgs^ e) {
