@@ -2826,11 +2826,19 @@ namespace FLACfrontend {
 		/// <summary>
 		/// Minimal ID3v2.2 / v2.3 / v2.4 parser. Supports uncompressed,
 		/// unencrypted text frames (T***) and COMM/USLT. Unknown frames are
-		/// skipped.
+		/// skipped (mapped to nullptr before any dictionary lookup).
 		///
-		/// Limitations: unsynchronisation is NOT undone and the v2.4 footer
-		/// flag is ignored. Both are rare in WAV/AIFF/W64 tags and would only
-		/// affect files written by unusual tools.
+		/// Handles tag-level unsynchronisation for v2.2 / v2.3 and frame-level
+		/// unsynchronisation for v2.4. Frame flags are decoded per version:
+		/// compression and encryption cause the frame to be skipped; grouping
+		/// identity and the v2.4 data length indicator are stripped from the
+		/// payload. The frame position and the payload window are tracked
+		/// separately so that stripping/unsynchronisation does not desync the
+		/// frame loop.
+		///
+		/// Limitations: the v2.4 footer flag is not interpreted. It does not
+		/// affect tag parsing because the frame loop is bounded by tagSize;
+		/// it would only matter to a caller that needs the audio offset.
 		/// </summary>
 		static void ParseId3v2(array<Byte>^ data, Dictionary<String^, String^>^ tags)
 		{
@@ -2851,7 +2859,26 @@ namespace FLACfrontend {
 
 			int totalSize = tagSize + 10;
 			if (totalSize > data->Length) totalSize = data->Length;
-
+			// --- Tag-level unsynchronisation (v2.2 / v2.3) ---
+			//
+			// In v2.4 unsynchronisation is declared per frame, so the tag-level
+			// flag is NOT undone here - doing both would corrupt the payload.
+			// The 10-byte tag header itself is never unsynchronised.
+			if (version < 4 && (flags & 0x80) != 0)
+			{
+				array<Byte>^ clean = gcnew array<Byte>(totalSize);
+				Array::Copy(data, 0, clean, 0, 10);
+				int w = 10;
+				for (int r = 10; r < totalSize; r++)
+				{
+					Byte b = data[r];
+					clean[w++] = b;
+					// Reverse byte stuffing: FF 00 -> FF.
+					if (b == 0xFF && r + 1 < totalSize && data[r + 1] == 0x00) r++;
+				}
+				data = clean;
+				totalSize = w;
+			}
 			int pos = 10;
 
 			// Extended header.
@@ -2903,15 +2930,70 @@ namespace FLACfrontend {
 				if (frameId->Length == 0 || frameId[0] == '\0') break;
 				if (frameSize <= 0 || pos + headerLen + frameSize > totalSize) break;
 
-				int dataOff = pos + headerLen;
-
-				// Skip compressed / encrypted frames (v2.3 / v2.4 only).
+				// Payload window. It is shifted (group id / data length indicator)
+				// or replaced (unsynchronisation) below, so it must be tracked
+				// separately from the frame position used to advance 'pos'.
+				array<Byte>^ frameData = data;
+				int frameOff = pos + headerLen;
+				int frameLen = frameSize;
 				bool skip = false;
-				if (version >= 3)
+				if (version == 3)
 				{
-					Byte frameFlags2 = data[pos + 9];
-					if ((frameFlags2 & 0x04) != 0) skip = true; // encryption
-					if ((frameFlags2 & 0x08) != 0) skip = true; // compression
+					// v2.3 frame flags, second byte: %ijk00000
+					//   i (0x80) = compression
+					//   j (0x40) = encryption
+					//   k (0x20) = grouping identity
+					Byte f2 = data[pos + 9];
+					if ((f2 & 0x80) != 0) skip = true;   // compression
+					if ((f2 & 0x40) != 0) skip = true;   // encryption
+					if (!skip && (f2 & 0x20) != 0)
+					{
+						// One group identifier byte precedes the frame content.
+						if (frameLen < 1) skip = true;
+						else { frameOff += 1; frameLen -= 1; }
+					}
+				}
+				else if (version == 4)
+				{
+					// v2.4 frame flags, second byte: %0h00kmnp
+					//   h (0x40) = grouping identity
+					//   k (0x08) = compression
+					//   m (0x04) = encryption
+					//   n (0x02) = unsynchronisation
+					//   p (0x01) = data length indicator
+					Byte f2 = data[pos + 9];
+					if ((f2 & 0x08) != 0) skip = true;   // compression
+					if ((f2 & 0x04) != 0) skip = true;   // encryption
+					// Undo frame-level unsynchronisation FIRST: the group byte
+					// and the data length indicator are part of the encoded data.
+					if (!skip && (f2 & 0x02) != 0)
+					{
+						array<Byte>^ clean = gcnew array<Byte>(frameLen);
+						int w = 0;
+						int end = frameOff + frameLen;
+						for (int r = frameOff; r < end; r++)
+						{
+							Byte b = data[r];
+							clean[w++] = b;
+							// Reverse byte stuffing: FF 00 -> FF.
+							if (b == 0xFF && r + 1 < end && data[r + 1] == 0x00) r++;
+						}
+						frameData = clean;
+						frameOff = 0;
+						frameLen = w;
+					}
+					if (!skip && (f2 & 0x40) != 0)
+					{
+						// One group identifier byte precedes the frame content.
+						if (frameLen < 1) skip = true;
+						else { frameOff += 1; frameLen -= 1; }
+					}
+					if (!skip && (f2 & 0x01) != 0)
+					{
+						// Four synchsafe bytes of original length precede the content.
+						if (frameLen < 4) skip = true;
+						else { frameOff += 4; frameLen -= 4; }
+					}
 				}
 
 				// Map the frame ID to a Vorbis key FIRST. Unknown frames (TXXX,
@@ -2922,12 +3004,14 @@ namespace FLACfrontend {
 
 				if (!skip && mappedKey != nullptr && !tags->ContainsKey(mappedKey))
 				{
-					String^ value = ExtractId3Text(version, frameId, data, dataOff, frameSize);
+					String^ value = ExtractId3Text(version, frameId, frameData, frameOff, frameLen);
 					if (!String::IsNullOrEmpty(value))
 						tags[mappedKey] = value;
 				}
 
-				pos = dataOff + frameSize;
+				// Advance by the ORIGINAL frame size: frameOff / frameLen may
+				// have been shifted or replaced while decoding the payload.
+				pos = pos + headerLen + frameSize;
 			}
 		}
 
