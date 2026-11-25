@@ -1077,7 +1077,8 @@ namespace FLACfrontend {
 			writer->WriteLine("IgnoredVersion: " + ignoredVersion);
 			writer->WriteLine("ProcessPriority: " + this->PreferencesDialog->comboBoxProcessPriority->SelectedIndex.ToString());
 			writer->WriteLine("DontPreserveTimestampsPermissions: " + this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked.ToString());
-			writer->WriteLine("IgnoreReadOnly: " + this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked.ToString());
+			writer->WriteLine("StripReadOnlyInput: " + this->PreferencesDialog->checkBoxStripReadOnlyInput->Checked.ToString());
+			writer->WriteLine("StripReadOnlyOutput: " + this->PreferencesDialog->checkBoxStripReadOnlyOutput->Checked.ToString());
 			writer->WriteLine("ShowViewTagsButton: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Button->Checked.ToString());
 			writer->WriteLine("ShowViewTagsWindow: " + this->PreferencesDialog->checkBoxPreferences_Show_View_Tags_Window->Checked.ToString());
 			writer->WriteLine("ParallelTagsReading: " + this->PreferencesDialog->checkBoxPreferences_Parallel_Tags_Reading->Checked.ToString());
@@ -1230,9 +1231,13 @@ namespace FLACfrontend {
 						bool b = false;
 						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked = b;
 					}
-					else if (key == "IgnoreReadOnly") {
+					else if (key == "StripReadOnlyInput") {
 						bool b = false;
-						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxIgnoreReadOnly->Checked = b;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxStripReadOnlyInput->Checked = b;
+					}
+					else if (key == "StripReadOnlyOutput") {
+						bool b = false;
+						if (Boolean::TryParse(value, b)) this->PreferencesDialog->checkBoxStripReadOnlyOutput->Checked = b;
 					}
 					else if (key == "ShowViewTagsButton") {
 						bool b = false;
@@ -2063,7 +2068,35 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 11. Console ===
+		// === 11. Strip read-only attributes (pre-flight) ===
+		//
+		// Attempt to clear the read-only bit from input and output files when
+		// the corresponding preference is enabled. This runs regardless of
+		// whether -f or --delete-input-file are set.
+		//
+		// Failures are silently ignored; flac.exe will report the actual I/O
+		// error later if it still cannot write/delete the file.
+		{
+			bool dontPreserve = this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked;
+			bool stripInput = dontPreserve && this->PreferencesDialog->checkBoxStripReadOnlyInput->Checked;
+			bool stripOutput = dontPreserve && this->PreferencesDialog->checkBoxStripReadOnlyOutput->Checked;
+
+			if (stripInput || stripOutput) {
+				for each (String ^ filePath in fileList) {
+					if (stripInput) {
+						TagReader::TryClearReadOnlyAttribute(filePath);
+					}
+					if (stripOutput) {
+						String^ outPath = outputPaths[filePath];
+						if (TagReader::FileExistsSafe(outPath)) {
+							TagReader::TryClearReadOnlyAttribute(outPath);
+						}
+					}
+				}
+			}
+		}
+
+		// === 12. Console ===
 		FreeConsole();
 		AllocConsole();
 		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), consoleSize);
@@ -2072,7 +2105,7 @@ namespace FLACfrontend {
 		System::Console::SetOut(standardOutput);
 		System::Console::SetError(standardOutput);
 
-		// === 12. Process each album group ===
+		// === 13. Process each album group ===
 		for each (KeyValuePair<String^, List<String^>^> group in albumGroups) {
 			List<String^>^ files = group.Value;
 			List<String^>^ encodedFiles = gcnew List<String^>();
@@ -2250,7 +2283,7 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 13. Pause and close console ===
+		// === 14. Pause and close console ===
 		Process^ pPause = gcnew Process();
 		pPause->StartInfo->FileName = "cmd";
 		pPause->StartInfo->Arguments = "/c PAUSE";
@@ -2456,7 +2489,32 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 7. Console ===
+		// === 7. Strip read-only attributes (pre-flight) ===
+		//
+		// Same logic as in btnEncode_Click: clear the read-only bit when the
+		// corresponding preference is enabled, regardless of -f or
+		// --delete-input-file.
+		{
+			bool dontPreserve = this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked;
+			bool stripInput = dontPreserve && this->PreferencesDialog->checkBoxStripReadOnlyInput->Checked;
+			bool stripOutput = dontPreserve && this->PreferencesDialog->checkBoxStripReadOnlyOutput->Checked;
+
+			if (stripInput || stripOutput) {
+				for each (String ^ filePath in decodeFiles) {
+					if (stripInput) {
+						TagReader::TryClearReadOnlyAttribute(filePath);
+					}
+					if (stripOutput) {
+						String^ outPath = outputPaths[filePath];
+						if (TagReader::FileExistsSafe(outPath)) {
+							TagReader::TryClearReadOnlyAttribute(outPath);
+						}
+					}
+				}
+			}
+		}
+
+		// === 8. Console ===
 		FreeConsole();
 		AllocConsole();
 		SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), consoleSize);
@@ -2465,7 +2523,7 @@ namespace FLACfrontend {
 		System::Console::SetOut(standardOutput);
 		System::Console::SetError(standardOutput);
 
-		// === 8. Decode ===
+		// === 9. Decode ===
 		if (isCustomOutputDir) {
 			// Custom output directory - decode one by one with -o.
 			for each (String ^ filePath in decodeFiles) {
@@ -2524,7 +2582,7 @@ namespace FLACfrontend {
 			}
 		}
 
-		// === 9. Pause and close console ===
+		// === 10. Pause and close console ===
 		Process^ pPause = gcnew Process();
 		pPause->StartInfo->FileName = "cmd";
 		pPause->StartInfo->Arguments = "/c PAUSE";

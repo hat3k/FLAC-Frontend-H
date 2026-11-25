@@ -240,6 +240,27 @@ namespace FLACfrontend {
 		// =====================================================================
 
 		/// <summary>
+		/// Attempts to clear the FILE_ATTRIBUTE_READONLY bit from a file so that a
+		/// subsequent overwrite (-f) or deletion (--delete-input-file) can succeed.
+		///   - Returns true when the file is NOT read-only (nothing to do) or when
+		///     the attribute was successfully cleared.
+		///   - Returns false when the file does not exist, cannot be accessed, or
+		///     the attribute could not be cleared (e.g. insufficient permissions).
+		/// The attribute is removed BEFORE the operation and is NOT restored.
+		/// Never throws.
+		/// </summary>
+		static bool TryClearReadOnlyAttribute(String^ path)
+		{
+			if (String::IsNullOrEmpty(path)) return false;
+			String^ prepared = PreparePathForIo(path);
+			System::UInt32 attrs = NativeGetFileAttributes(prepared);
+			if (attrs == 0xFFFFFFFFu) return false;       // INVALID_FILE_ATTRIBUTES
+			if ((attrs & 0x00000001u) == 0u) return true; // not read-only, nothing to do
+			// Clear only the read-only bit, keep every other attribute intact.
+			return NativeSetFileAttributes(prepared, attrs & ~0x00000001u);
+		}
+
+		/// <summary>
 		/// When true, batch tag reading distributes file reads across the thread
 		/// pool (TPL Parallel::For). When false, files are read sequentially.
 		/// Driven by the "Parallel tag reading" preference checkbox in Form1.
@@ -1645,6 +1666,15 @@ namespace FLACfrontend {
 		/// </summary>
 		[DllImport("kernel32.dll", EntryPoint = "GetFileAttributesW", CharSet = CharSet::Unicode, SetLastError = true)]
 		static System::UInt32 NativeGetFileAttributes(String^ name);
+
+		/// <summary>
+		/// P/Invoke declaration for SetFileAttributesW: sets the attributes of a
+		/// file or directory. Returns non-zero on success. Unlike
+		/// File::SetAttributes it performs no path normalization and never throws
+		/// PathTooLongException.
+		/// </summary>
+		[DllImport("kernel32.dll", EntryPoint = "SetFileAttributesW", CharSet = CharSet::Unicode, SetLastError = true)]
+		static bool NativeSetFileAttributes(String^ name, System::UInt32 fileAttributes);
 
 		/// <summary>
 		/// Managed mirror of WIN32_FIND_DATAW (592 bytes, Unicode).

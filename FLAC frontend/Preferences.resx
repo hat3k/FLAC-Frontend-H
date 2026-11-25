@@ -128,6 +128,17 @@ Checked : Output files are created with the current timestamp and default permis
 Unchecked : Output files inherit timestamps and permissions from their input files.
 Read-only input files produce read-only output files.</value>
   </data>
+  <data name="checkBoxStripReadOnlyInput.ToolTip" xml:space="preserve">
+    <value>Try to remove the 'read-only' attribute from INPUT files before encoding/decoding.
+Useful for 'Delete input file' option.
+
+The attempt may fail (e.g. not enough permissions); the operation will then
+continue and may still fail on that file.
+
+The attribute is removed BEFORE the operation starts and is NOT restored.
+
+Available only when "Don't preserve timestamps and permissions" is enabled.</value>
+  </data>
   <data name="comboBoxProcessPriority.ToolTip" xml:space="preserve">
     <value>Process priority for flac.exe and metaflac.exe during encoding / decoding.
 
@@ -139,6 +150,17 @@ Idle / BelowNormal are useful for background encoding.</value>
 
 Higher priority may speed up encoding but can slow down the rest of the system.
 Idle / BelowNormal are useful for background encoding.</value>
+  </data>
+  <data name="checkBoxStripReadOnlyOutput.ToolTip" xml:space="preserve">
+    <value>Try to remove the 'read-only' attribute from OUTPUT files before encoding/decoding.
+Useful for 'Overwrite existing files' option.
+
+The attempt may fail (e.g. not enough permissions); the operation will then
+continue and may still fail on that file.
+
+The attribute is removed BEFORE the operation starts and is NOT restored.
+
+Available only when "Don't preserve timestamps and permissions" is enabled.</value>
   </data>
   <assembly alias="System.Drawing" name="System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a" />
   <data name="$this.Icon" type="System.Drawing.Icon, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
