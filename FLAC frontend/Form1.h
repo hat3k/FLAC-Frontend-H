@@ -993,6 +993,7 @@ namespace FLACfrontend {
 			// 
 			this->AutoScaleDimensions = System::Drawing::SizeF(6, 13);
 			this->AutoScaleMode = System::Windows::Forms::AutoScaleMode::Font;
+			this->AutoScroll = true;
 			this->ClientSize = System::Drawing::Size(493, 666);
 			this->Controls->Add(this->lstFiles);
 			this->Controls->Add(this->btnAdd);
@@ -3047,6 +3048,33 @@ namespace FLACfrontend {
 		checkCommandLine_CheckedChanged(checkCommandLine, nullptr);
 		checkCuesheet_CheckedChanged(checkCuesheet, nullptr);
 		chkReplayGain_CheckStateChanged(chkReplayGain, nullptr);
+
+		// High-DPI guard: at a large DPI scale the auto-scaled form becomes
+		// taller than the screen, and the bottom row of buttons is cut off.
+		// Clamp the window to the screen working area and make it resizable
+		// so the user can enlarge it and get rid of the scrollbars.
+		System::Drawing::Rectangle workingArea = Screen::GetWorkingArea(this);
+		if (this->Width > workingArea.Width || this->Height > workingArea.Height) {
+			int newWidth = this->Width;
+			int newHeight = this->Height;
+			if (this->Height > workingArea.Height) {
+				// The window is too tall: it will be clipped to the working
+				// area and a vertical scrollbar will appear. That scrollbar
+				// steals width from the client area, which in turn makes the
+				// content spill horizontally and triggers a second,
+				// horizontal scrollbar. Widen the window by the scrollbar
+				// width so the content still fits and the horizontal bar
+				// does not appear.
+				newHeight = workingArea.Height;
+				newWidth = Math::Min(this->Width + SystemInformation::VerticalScrollBarWidth, workingArea.Width);
+			}
+			if (newWidth > workingArea.Width) {
+				newWidth = workingArea.Width;
+			}
+			this->Size = System::Drawing::Size(newWidth, newHeight);
+			this->FormBorderStyle = System::Windows::Forms::FormBorderStyle::Sizable;
+			this->MaximizeBox = true;
+		}
 
 		if (!(File::Exists("tools/flac.exe"))) {
 			MessageBox::Show("flac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "FLAC not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
