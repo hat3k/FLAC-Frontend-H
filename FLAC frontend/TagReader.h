@@ -128,18 +128,11 @@ namespace FLACfrontend {
 			if (sa == nullptr && sb == nullptr) return 0;
 			if (sa == nullptr) return -1;
 			if (sb == nullptr) return 1;
-
-			// Normalize leading zeros in every digit run so that
-			// "Disc01" and "Disc1", "007" and "7", "1.01" and "1.1"
-			// compare as equal numbers.
-			String^ na = NormalizeLeadingZeros(sa);
-			String^ nb = NormalizeLeadingZeros(sb);
-
 			int ia = 0, ib = 0;
-			while (ia < na->Length && ib < nb->Length)
+			int la = sa->Length, lb = sb->Length;
+			while (ia < la && ib < lb)
 			{
-				wchar_t ca = na[ia], cb = nb[ib];
-
+				wchar_t ca = sa[ia], cb = sb[ib];
 				// Strictly check for ASCII digits '0'-'9' to avoid Unicode
 				// digit math errors (e.g. Arabic or Thai digits would break
 				// the '- L'0'' math).
@@ -148,53 +141,34 @@ namespace FLACfrontend {
 
 				if (isDigitA && isDigitB)
 				{
-					// --- Digit run: compare as natural numbers ---
-					//
-					// After normalization both runs have no leading zeros,
-					// so the number of remaining digits directly determines
-					// the magnitude. Tracks / discs in the wild can be:
-					//   "1", "01", "007"        (leading zeros, normalized)
-					//   "1.01", "2.10"          (dot-separated multi-part)
-					//   "DiscA", "Disc 01", "Disc1"
-					int startIa = ia, startIb = ib;
-					while (ia < na->Length && na[ia] >= L'0' && na[ia] <= L'9') ia++;
-					while (ib < nb->Length && nb[ib] >= L'0' && nb[ib] <= L'9') ib++;
-
-					int lenA = ia - startIa;
-					int lenB = ib - startIb;
-
-					// Different number of significant digits: the longer run
-					// is numerically larger. Compare safely (no subtraction,
-					// which could overflow int for pathological inputs).
+					// --- Digit run: compare as natural numbers, in place ---
+					int endA = ia, endB = ib;
+					while (endA < la && sa[endA] >= L'0' && sa[endA] <= L'9') endA++;
+					while (endB < lb && sb[endB] >= L'0' && sb[endB] <= L'9') endB++;
+					// Skip leading zeros, but keep at least one digit so that
+					// an all-zero run ("000") still means "0".
+					int startA = ia, startB = ib;
+					while (startA < endA - 1 && sa[startA] == L'0') startA++;
+					while (startB < endB - 1 && sb[startB] == L'0') startB++;
+					int lenA = endA - startA;
+					int lenB = endB - startB;
+					// No leading zeros left: the longer run is numerically larger.
 					if (lenA != lenB)
 						return (lenA > lenB) ? 1 : -1;
-
-					// Same length. Parse up to 18 digits into __int64
-					// (max 9 999 999 999 999 999 999 < 9.22e18) and compare.
-					const int MAX_DIGITS = 18;
-					int parseCount = (lenA < MAX_DIGITS) ? lenA : MAX_DIGITS;
-
-					__int64 va = 0, vb = 0;
-					for (int i = 0; i < parseCount; i++)
+					// Same significant length: digit-by-digit comparison IS
+					// numeric comparison. No parsing, no 18-digit limit, no
+					// integer overflow for arbitrarily long runs.
+					for (int k = 0; k < lenA; k++)
 					{
-						va = va * 10 + (na[startIa + i] - L'0');
-						vb = vb * 10 + (nb[startIb + i] - L'0');
-					}
-					if (va != vb)
-						return (va > vb) ? 1 : -1;
-
-					// Leading 18 digits are equal. If the runs are longer,
-					// compare the remaining digits byte by byte (safe for
-					// arbitrary length).
-					for (int i = MAX_DIGITS; i < lenA; i++)
-					{
-						wchar_t da = na[startIa + i];
-						wchar_t db = nb[startIb + i];
+						wchar_t da = sa[startA + k];
+						wchar_t db = sb[startB + k];
 						if (da != db)
 							return (da > db) ? 1 : -1;
 					}
-
-					// Digit runs are numerically equal; continue with the rest.
+					// Digit runs are numerically equal ("1" vs "01"):
+					// continue with the rest of both strings.
+					ia = endA;
+					ib = endB;
 				}
 				else
 				{
@@ -210,56 +184,12 @@ namespace FLACfrontend {
 					ia++; ib++;
 				}
 			}
-
 			// One string is a prefix of the other: shorter comes first.
-			// Because leading zeros were normalized away, "Disc1" and
-			// "Disc01" both become "Disc1" and their lengths match here.
-			return na->Length - nb->Length;
-		}
-
-		// Removes leading zeros in every digit run of the string.
-		//   "Disc01" → "Disc1"
-		//   "1.01"   → "1.1"
-		//   "007"    → "7"
-		//   "000"    → "0"     (a run of only zeros collapses to a single '0')
-		//   "abc"    → "abc"   (unchanged if there are no digits)
-		// Non-digit characters are copied verbatim.
-		static String^ NormalizeLeadingZeros(String^ s)
-		{
-			if (String::IsNullOrEmpty(s)) return s;
-
-			StringBuilder^ sb = gcnew StringBuilder(s->Length);
-			int i = 0;
-			while (i < s->Length)
-			{
-				wchar_t c = s[i];
-				if (c >= L'0' && c <= L'9')
-				{
-					int start = i;
-					while (i < s->Length && s[i] >= L'0' && s[i] <= L'9') i++;
-					int end = i;
-
-					// Skip leading zeros.
-					int eff = start;
-					while (eff < end && s[eff] == L'0') eff++;
-
-					if (eff == end)
-					{
-						// All zeros: keep a single '0'.
-						sb->Append(L'0');
-					}
-					else
-					{
-						sb->Append(s->Substring(eff, end - eff));
-					}
-				}
-				else
-				{
-					sb->Append(c);
-					i++;
-				}
-			}
-			return sb->ToString();
+			// Leading zeros were skipped in place, so "Disc1" and "Disc01"
+			// are both fully consumed here and compare as equal.
+			if (ia < la) return 1;
+			if (ib < lb) return -1;
+			return 0;
 		}
 	};
 
