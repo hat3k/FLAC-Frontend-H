@@ -37,6 +37,48 @@ namespace FLACfrontend {
 		TagViewer(void)
 		{
 			InitializeComponent();
+			// The designer hard-codes Consolas, which does not ship with Windows XP.
+			// GDI+ silently substitutes a proportional font (Microsoft Sans Serif)
+			// in that case, so the report columns lose their alignment.
+			// Pick the first monospaced font that is actually installed, keeping
+			// the Cyrillic GDI char set (204) used by the designer.
+			// All three candidates are WGL4-compliant and cover Cyrillic/Greek.
+			try
+			{
+				array<String^>^ candidates = gcnew array<String^>(3) {
+					L"Consolas", L"Lucida Console", L"Courier New"
+				};
+				System::Drawing::Text::InstalledFontCollection^ installed =
+					gcnew System::Drawing::Text::InstalledFontCollection();
+				array<System::Drawing::FontFamily^>^ families = installed->Families;
+				String^ chosen = nullptr;
+				for each (String ^ candidate in candidates)
+				{
+					for each (System::Drawing::FontFamily ^ family in families)
+					{
+						if (String::Equals(family->Name, candidate, StringComparison::OrdinalIgnoreCase))
+						{
+							chosen = candidate;
+							break;
+						}
+					}
+					if (chosen != nullptr) break;
+				}
+				if (chosen != nullptr)
+				{
+					richTextBoxTags->Font = gcnew System::Drawing::Font(
+						chosen, 9.0f, System::Drawing::FontStyle::Regular,
+						System::Drawing::GraphicsUnit::Point, static_cast<System::Byte>(204));
+					richTextBoxAlbumGroups->Font = gcnew System::Drawing::Font(
+						chosen, 9.0f, System::Drawing::FontStyle::Regular,
+						System::Drawing::GraphicsUnit::Point, static_cast<System::Byte>(204));
+				}
+			}
+			catch (Exception^)
+			{
+				// Font enumeration or creation failed - keep the designer font.
+				// A missing font must never prevent the viewer from opening.
+			}
 			ApplyMode(ViewerMode::ViewOnly, InitialTab::Tags, "Tag Viewer"); // Default: view-only, Tags tab.
 		}
 
