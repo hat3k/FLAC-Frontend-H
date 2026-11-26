@@ -2117,7 +2117,7 @@ namespace FLACfrontend {
 				for each (String ^ filePath in files) {
 					String^ outputPath = outputPaths[filePath];
 					String^ fileArgs = args;
-					if (needReplayGain) {
+					if (needReplayGain && !needAlbumGain) {
 						fileArgs += "--replay-gain ";
 					}
 
@@ -3082,8 +3082,7 @@ namespace FLACfrontend {
 		if (this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked) {
 			CheckForUpdate();
 		}
-		// Ensure the form is active and visible before showing MessageBox
-		this->Activate();
+
 		if (!(File::Exists("tools/flac.exe"))) {
 			MessageBox::Show(this, "flac.exe is not found, FLAC Frontend-H can't be used without it. Please reinstall FLAC frontend", "FLAC not found", MessageBoxButtons::OK, MessageBoxIcon::Error);
 			// exit(1);
