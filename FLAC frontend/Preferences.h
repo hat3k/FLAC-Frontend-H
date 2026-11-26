@@ -172,7 +172,7 @@ namespace FLACfrontend {
 			this->checkBoxStripReadOnlyInput->Name = L"checkBoxStripReadOnlyInput";
 			this->checkBoxStripReadOnlyInput->Size = System::Drawing::Size(214, 17);
 			this->checkBoxStripReadOnlyInput->TabIndex = 3;
-			this->checkBoxStripReadOnlyInput->Text = L"Try to remove \'read-only\' from intput files";
+			this->checkBoxStripReadOnlyInput->Text = L"Try to remove \'read-only\' from input files";
 			this->toolTipPreferences->SetToolTip(this->checkBoxStripReadOnlyInput, resources->GetString(L"checkBoxStripReadOnlyInput.ToolTip"));
 			this->checkBoxStripReadOnlyInput->UseVisualStyleBackColor = true;
 			// 
