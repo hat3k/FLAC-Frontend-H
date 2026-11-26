@@ -1800,14 +1800,14 @@ namespace FLACfrontend {
 		if (this->PreferencesDialog->checkBoxDontPreserveTimestampsPermissions->Checked == true) args += "--no-preserve-modtime ";
 		if (checkCommandLine->Checked == true && !String::IsNullOrEmpty(comboBoxCommandLine->Text)) args += comboBoxCommandLine->Text + " ";
 
-		bool needReplayGain = chkReplayGain->Checked;
-		bool needAlbumGain = needReplayGain && chkReplayGainAlbum->Checked;
-		bool useListGrouping = needAlbumGain && radioButtonReplayGainAlbum_By_List->Checked;
-		bool useFolderGrouping = needAlbumGain && radioButtonReplayGainAlbum_By_Folder->Checked;
-		bool useTagGrouping = needAlbumGain && radioButtonReplayGainAlbum_By_Tags->Checked;
+		bool need_Track_ReplayGain = chkReplayGain->Checked && !chkReplayGainAlbum->Checked;
+		bool need_Album_ReplayGain = chkReplayGain->Checked && chkReplayGainAlbum->Checked;
+		bool useListGrouping = need_Album_ReplayGain && radioButtonReplayGainAlbum_By_List->Checked;
+		bool useFolderGrouping = need_Album_ReplayGain && radioButtonReplayGainAlbum_By_Folder->Checked;
+		bool useTagGrouping = need_Album_ReplayGain && radioButtonReplayGainAlbum_By_Tags->Checked;
 
 		// Validate Album Gain grouping mode selection
-		if (needAlbumGain) {
+		if (need_Album_ReplayGain) {
 			int selectedModes = 0;
 			if (useListGrouping) selectedModes++;
 			if (useFolderGrouping) selectedModes++;
@@ -1877,7 +1877,7 @@ namespace FLACfrontend {
 
 		AlbumGroupingResult^ grouping = nullptr;
 
-		if (needAlbumGain) {
+		if (need_Album_ReplayGain) {
 			if (useListGrouping) {
 				grouping = TagReader::GroupByList(fileList);
 			}
@@ -1948,11 +1948,10 @@ namespace FLACfrontend {
 			}
 		}
 
-		bool skipAlbumGain = false;
 		if (hasConflicts) {
 			System::Windows::Forms::DialogResult dialogResult;
 
-			if (needAlbumGain) {
+			if (need_Album_ReplayGain) {
 				dialogResult = MessageBox::Show(
 					"File name conflicts detected:\r\n\r\n" +
 					conflictList->ToString() +
@@ -1967,8 +1966,8 @@ namespace FLACfrontend {
 				if (dialogResult == System::Windows::Forms::DialogResult::No) {
 					return;
 				}
-				skipAlbumGain = true;
-				needAlbumGain = false;
+				need_Album_ReplayGain = false;
+				need_Track_ReplayGain = true;
 			}
 			else {
 				dialogResult = MessageBox::Show(
@@ -1992,7 +1991,7 @@ namespace FLACfrontend {
 		List<String^>^ skippedAlbumGainGroups = gcnew List<String^>();
 		Dictionary<String^, bool>^ flacHandlesAlbumGain = gcnew Dictionary<String^, bool>();
 
-		if (needAlbumGain) {
+		if (need_Album_ReplayGain) {
 			System::Text::StringBuilder^ groupList = gcnew System::Text::StringBuilder();
 			bool anyTooLong = false;
 			const int REPLAY_GAIN_FLAG_LEN = 14;
@@ -2117,7 +2116,7 @@ namespace FLACfrontend {
 				for each (String ^ filePath in files) {
 					String^ outputPath = outputPaths[filePath];
 					String^ fileArgs = args;
-					if (needReplayGain && !needAlbumGain) {
+					if (need_Track_ReplayGain) {
 						fileArgs += "--replay-gain ";
 					}
 
@@ -2142,7 +2141,7 @@ namespace FLACfrontend {
 					delete p;
 				}
 			}
-			else if (needAlbumGain && flacHandlesAlbumGain->ContainsKey(group.Key) && flacHandlesAlbumGain[group.Key]) {
+			else if (need_Album_ReplayGain && flacHandlesAlbumGain->ContainsKey(group.Key) && flacHandlesAlbumGain[group.Key]) {
 				// Strategy A: flac handles Track+Album Gain in a single call.
 				String^ groupArgs = args + "--replay-gain ";
 				String^ fileListStr = "";
@@ -2172,7 +2171,7 @@ namespace FLACfrontend {
 				}
 				delete p;
 			}
-			else if (needReplayGain && !needAlbumGain) {
+			else if (need_Track_ReplayGain) {
 				// Track Gain only - encode one by one.
 				for each (String ^ filePath in files) {
 					Process^ p = gcnew Process();
@@ -2243,7 +2242,7 @@ namespace FLACfrontend {
 			}
 
 			// === Apply Album Gain for this group if required ===
-			if (needAlbumGain && encodedFiles->Count > 0) {
+			if (need_Album_ReplayGain && encodedFiles->Count > 0) {
 				if (skippedAlbumGainGroups->Contains(group.Key)) {
 					Console::WriteLine("");
 					Console::WriteLine("Skipping ReplayGain for group (per user choice): " + group.Key);
