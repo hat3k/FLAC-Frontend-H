@@ -754,6 +754,11 @@ namespace FLACfrontend {
 		/// </summary>
 		static String^ BuildTagReport(List<String^>^ files)
 		{
+			// Guard against null input - return empty report rather than crashing.
+			if (files == nullptr) {
+				return "";
+			}
+
 			return BuildTagReportFromCache(files, ReadTagsCache(files));
 		}
 
@@ -769,9 +774,13 @@ namespace FLACfrontend {
 		/// the actual codec: ".oga" can be Ogg FLAC or Ogg Opus, and both are
 		/// counted as "OGG/Vorbis files".
 		/// </summary>
-		static String^ BuildTagReportFromCache(List<String^>^ files,
-			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
+		static String^ BuildTagReportFromCache(List<String^>^ files, Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
 		{
+			// Guard against null input - return empty report rather than crashing.
+			if (files == nullptr) {
+				return "";
+			}
+
 			StringBuilder^ tagOutput = gcnew StringBuilder();
 			int fileCount = 0;
 			int flacCount = 0;
@@ -943,6 +952,11 @@ namespace FLACfrontend {
 		/// </summary>
 		static AlbumGroupingResult^ GroupByList(List<String^>^ files)
 		{
+			// Guard against null input - return an empty result rather than crashing.
+			if (files == nullptr) {
+				return gcnew AlbumGroupingResult();
+			}
+
 			AlbumGroupingResult^ r = gcnew AlbumGroupingResult();
 			r->TotalFiles = files->Count;
 			List<String^>^ all = gcnew List<String^>();
@@ -956,6 +970,11 @@ namespace FLACfrontend {
 		/// </summary>
 		static AlbumGroupingResult^ GroupByFolder(List<String^>^ files)
 		{
+			// Guard against null input - return an empty result rather than crashing.
+			if (files == nullptr) {
+				return gcnew AlbumGroupingResult();
+			}
+
 			AlbumGroupingResult^ r = gcnew AlbumGroupingResult();
 			r->TotalFiles = files->Count;
 
@@ -988,6 +1007,11 @@ namespace FLACfrontend {
 		/// </summary>
 		static AlbumGroupingResult^ GroupByTags(List<String^>^ files)
 		{
+			// Guard against null input - return an empty result rather than crashing.
+			if (files == nullptr) {
+				return gcnew AlbumGroupingResult();
+			}
+
 			return GroupByTagsFromCache(files, ReadTagsCache(files));
 		}
 
@@ -1004,9 +1028,13 @@ namespace FLACfrontend {
 		/// a FLAC file that appears in multiple sibling folders (folder copy)
 		/// is opened for STREAMINFO only once, not once per copy.
 		/// </summary>
-		static AlbumGroupingResult^ GroupByTagsFromCache(List<String^>^ files,
-			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
+		static AlbumGroupingResult^ GroupByTagsFromCache(List<String^>^ files, Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
 		{
+			// Guard against null input - return an empty result rather than crashing.
+			if (files == nullptr) {
+				return gcnew AlbumGroupingResult();
+			}
+
 			AlbumGroupingResult^ r = gcnew AlbumGroupingResult();
 			r->TotalFiles = files->Count;
 
@@ -1046,7 +1074,7 @@ namespace FLACfrontend {
 			}
 			r->FolderCount = folderFiles->Count;
 
-			// === STEP 3: Process each folder ===
+			// === STEP 2: Process each folder ===
 			//
 			// MBID groups are keyed by (MUSICBRAINZ_ALBUMID, parent folder path),
 			// so that two different parents never share one MBID group. A folder
@@ -1062,7 +1090,7 @@ namespace FLACfrontend {
 				String^ folderPath = folder.Key;
 				List<String^>^ folderFileList = folder.Value;
 
-				// --- STEP 3.1: check if all files share the same MUSICBRAINZ_ALBUMID ---
+				// --- STEP 2.1: check if all files share the same MUSICBRAINZ_ALBUMID ---
 				String^ commonMB = nullptr;
 				bool allSameMB = true;
 				bool hasAnyMB = false;
@@ -1101,7 +1129,7 @@ namespace FLACfrontend {
 					// may then merge it with its siblings by tags.
 				}
 
-				// --- STEP 3.2: extract signatures (albumartist, album, year) ---
+				// --- STEP 2.2: extract signatures (albumartist, album, year) ---
 				List<array<String^>^>^ fileSigs = gcnew List<array<String^>^>();
 				for each (String ^ f in folderFileList) {
 					String^ aa = L"";
@@ -1121,7 +1149,7 @@ namespace FLACfrontend {
 					fileSigs->Add(sig);
 				}
 
-				// --- STEP 3.3: folder homogeneity by ALBUM+DATE ---
+				// --- STEP 2.3: folder homogeneity by ALBUM+DATE ---
 				bool allSameAlbumDate = true;
 				array<String^>^ firstAlbumDate = nullptr;
 
@@ -1218,7 +1246,7 @@ namespace FLACfrontend {
 					}
 				}
 				else {
-					// --- STEP 3.4: folder is heterogeneous by ALBUM+DATE ---
+					// --- STEP 2.4: folder is heterogeneous by ALBUM+DATE ---
 					for (int fi = 0; fi < folderFileList->Count; fi++) {
 						String^ f = folderFileList[fi];
 						array<String^>^ sig = fileSigs[fi];
@@ -1354,7 +1382,7 @@ namespace FLACfrontend {
 				}
 			}
 
-			// === STEP 4: sibling merging (only for folders not fully covered by MBID) ===
+			// === STEP 3: sibling merging (only for folders not fully covered by MBID) ===
 			//
 			// For each set of sibling folders (same parent), if they all share
 			// the same ALBUM + YEAR + DISCTOTAL > 1, we treat them as parts of
@@ -3353,9 +3381,7 @@ namespace FLACfrontend {
 		/// multiple sibling folders (folder copy) is opened for STREAMINFO
 		/// only once, not once per copy.
 		/// </summary>
-		static String^ BuildDiscSignature(List<String^>^ files,
-			Dictionary<String^, Dictionary<String^, String^>^>^ tagCache,
-			Dictionary<String^, FlacStreamInfo^>^ streamInfoCache)
+		static String^ BuildDiscSignature(List<String^>^ files, Dictionary<String^, Dictionary<String^, String^>^>^ tagCache, Dictionary<String^, FlacStreamInfo^>^ streamInfoCache)
 		{
 			List<String^>^ fileList = gcnew List<String^>(files);
 
