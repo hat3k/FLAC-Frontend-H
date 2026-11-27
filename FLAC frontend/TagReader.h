@@ -793,6 +793,9 @@ namespace FLACfrontend {
 			Dictionary<String^, int>^ keyFileCounts =
 				gcnew Dictionary<String^, int>(StringComparer::OrdinalIgnoreCase);
 
+			// Track tag occurrences specifically in FLAC files for accurate coverage warnings.
+			Dictionary<String^, int>^ keyFlacCounts =
+				gcnew Dictionary<String^, int>(StringComparer::OrdinalIgnoreCase);
 			if (tagCache == nullptr)
 				tagCache = gcnew Dictionary<String^, Dictionary<String^, String^>^>(StringComparer::OrdinalIgnoreCase);
 
@@ -811,7 +814,8 @@ namespace FLACfrontend {
 				// Use safe extension getter to avoid PathTooLongException
 				String^ extension = GetExtensionSafe(filePath);
 
-				if (extension == ".flac") flacCount++;
+				bool isFlac = (extension == ".flac");
+				if (isFlac) flacCount++;
 				else if (extension == ".oga" || extension == ".ogg") oggCount++;
 				else otherCount++;
 
@@ -841,6 +845,11 @@ namespace FLACfrontend {
 						if (!keyFileCounts->ContainsKey(key))
 							keyFileCounts->Add(key, 0);
 						keyFileCounts[key] = keyFileCounts[key] + 1;
+
+						// Increment FLAC-specific counter only for .flac files
+						if (!keyFlacCounts->ContainsKey(key))
+							keyFlacCounts->Add(key, 0);
+						if (isFlac) keyFlacCounts[key] = keyFlacCounts[key] + 1;
 					}
 				}
 				else
@@ -897,7 +906,8 @@ namespace FLACfrontend {
 
 			for each (String ^ key in importantKeys)
 			{
-				int hits = keyFileCounts->ContainsKey(key) ? keyFileCounts[key] : 0;
+				// Use keyFlacCounts to accurately report coverage for FLAC files only
+				int hits = keyFlacCounts->ContainsKey(key) ? keyFlacCounts[key] : 0;
 				int flacOnly = flacCount;
 
 				if (flacOnly > 0 && hits < flacOnly)
@@ -1514,12 +1524,15 @@ namespace FLACfrontend {
 						if (tagCache->ContainsKey(f)) {
 							Dictionary<String^, String^>^ tags = tagCache[f];
 							if (tags->ContainsKey(L"DISCNUMBER")) {
-								String^ v = tags[L"DISCNUMBER"]->Trim();
-								if (v->Length > 0) disc = v;
+								// Canonicalize here to prevent "1" and "01" 
+								// from being split into two separate DiscInstance objects.
+								disc = CanonicalDiscKey(tags[L"DISCNUMBER"]);
 							}
 						}
+
 						if (!byDisc->ContainsKey(disc))
 							byDisc->Add(disc, gcnew List<String^>());
+
 						byDisc[disc]->Add(f);
 					}
 
@@ -1529,7 +1542,6 @@ namespace FLACfrontend {
 						inst->FolderPath = folder;
 						inst->DiscNumber = discEntry.Key;
 						inst->Files = discEntry.Value;
-
 						String^ sig = BuildDiscSignature(inst->Files, tagCache, streamInfoCache);
 						if (!signatureToInstances->ContainsKey(sig))
 							signatureToInstances->Add(sig, gcnew List<DiscInstance^>());
@@ -3220,12 +3232,8 @@ namespace FLACfrontend {
 		// =====================================================================
 
 		/// <summary>
-		/// Returns true if the given set of files represents a complete disc set:
-		///   - DISCTOTAL is absent (meaning "single disc"), or
-		///   - DISCTOTAL &lt;= 1, or
-		///   - the set of DISCNUMBER values covers every value from 1 to DISCTOTAL.
-		/// If DISCTOTAL &gt; 1 but some DISCNUMBER is missing, returns false.
-		/// Handles "dirty" formats like "1/2", "01", "A", "1-1".
+		/// Checks if a folder contains a complete multi-disc set based on DISCTOTAL/TOTALDISCS
+		/// and the presence of all disc numbers from 1 to DISCTOTAL.
 		/// </summary>
 		static bool IsDiscSetComplete(List<String^>^ files, Dictionary<String^, Dictionary<String^, String^>^>^ tagCache)
 		{
@@ -3233,45 +3241,46 @@ namespace FLACfrontend {
 			Dictionary<String^, bool>^ presentDiscs = gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
 
 			for each (String ^ f in files) {
-				if (!tagCache->ContainsKey(f)) continue;
-				Dictionary<String^, String^>^ tags = tagCache[f];
+				if (tagCache->ContainsKey(f)) {
+					Dictionary<String^, String^>^ tags = tagCache[f];
 
-				if (tags->ContainsKey(L"DISCNUMBER")) {
-					String^ d = tags[L"DISCNUMBER"]->Trim();
-					if (d->Length > 0) presentDiscs[d] = true;
-				}
-
-				if (discTotal == 0) {
 					if (tags->ContainsKey(L"DISCTOTAL")) {
-						int dt = 0;
-						if (Int32::TryParse(tags[L"DISCTOTAL"]->Trim(), dt)) discTotal = dt;
+						Int32::TryParse(tags[L"DISCTOTAL"]->Trim(), discTotal);
 					}
 					else if (tags->ContainsKey(L"TOTALDISCS")) {
-						int dt = 0;
-						if (Int32::TryParse(tags[L"TOTALDISCS"]->Trim(), dt)) discTotal = dt;
+						Int32::TryParse(tags[L"TOTALDISCS"]->Trim(), discTotal);
+					}
+
+					if (tags->ContainsKey(L"DISCNUMBER")) {
+						// Canonicalize BEFORE adding to dictionary.
+						// This ensures "1" and "01" are treated as the same disc,
+						// making the early exit check below mathematically sound.
+						String^ key = CanonicalDiscKey(tags[L"DISCNUMBER"]);
+						if (key->Length > 0) {
+							presentDiscs[key] = true;
+						}
 					}
 				}
 			}
 
-			if (discTotal <= 1) return true;   // no multi-disc info, treat as complete
-			if (presentDiscs->Count >= discTotal) return true;
-
-			// Check that every value 1..discTotal is present. DISCNUMBER may be
-			// "1", "01", "1/2", "1-1", etc. We normalize to an integer when possible.
-			Dictionary<int, bool>^ covered = gcnew Dictionary<int, bool>();
-			for each (String ^ d in presentDiscs->Keys) {
-				String^ norm = NormalizeTrackOrDiscNumber(d);
-				int v = 0;
-				if (Int32::TryParse(norm, v)) covered[v] = true;
+			// Single disc or no total specified: consider it complete by default.
+			if (discTotal <= 1) {
+				return true;
 			}
 
-			// If none of the disc numbers are numeric (e.g. vinyl "A", "B"),
-			// we cannot verify completeness by number — assume complete.
-			if (covered->Count == 0) return true;
+			// Early exit: if we already found >= discTotal unique canonical disc numbers,
+			// the set is complete. No need to check 1..discTotal explicitly.
+			if (presentDiscs->Count >= discTotal) {
+				return true;
+			}
 
+			// Fallback: explicitly check if all numbers from 1 to discTotal are present.
 			for (int i = 1; i <= discTotal; i++) {
-				if (!covered->ContainsKey(i)) return false;
+				if (!presentDiscs->ContainsKey(i.ToString())) {
+					return false;
+				}
 			}
+
 			return true;
 		}
 
@@ -3295,6 +3304,38 @@ namespace FLACfrontend {
 			if (dot > 0) raw = raw->Substring(0, dot);
 
 			return raw->Trim();
+		}
+
+		/// <summary>
+		/// Canonicalizes a disc number string for reliable comparison and grouping.
+		/// Converts "1", "01", "1/2", "1-1" to "1". Non-numeric values ("A", "B", "I") remain as-is.
+		/// </summary>
+		static String^ CanonicalDiscKey(String^ raw)
+		{
+			if (String::IsNullOrEmpty(raw)) return L"";
+
+			String^ clean = raw->Trim();
+
+			// Handle "1/2" or "1-1" by taking the first part before the separator
+			int sep1 = clean->IndexOf('/');
+			int sep2 = clean->IndexOf('-');
+			if (sep1 > 0) {
+				clean = clean->Substring(0, sep1);
+			}
+			else if (sep2 > 0) {
+				clean = clean->Substring(0, sep2);
+			}
+
+			clean = clean->Trim();
+
+			// Parse to integer to remove leading zeros ("01" -> "1")
+			int num = 0;
+			if (Int32::TryParse(clean, num)) {
+				return num.ToString();
+			}
+
+			// Fallback for non-numeric disc identifiers like "A", "B", "I"
+			return clean;
 		}
 
 		/// <summary>
