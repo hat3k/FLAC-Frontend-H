@@ -1392,7 +1392,7 @@ namespace FLACfrontend {
 				}
 			}
 
-			// === STEP 3: sibling merging (only for folders not fully covered by MBID) ===
+			// === STEP 4: sibling merging (only for folders not fully covered by MBID) ===
 			//
 			// For each set of sibling folders (same parent), if they all share
 			// the same ALBUM + YEAR + DISCTOTAL > 1, we treat them as parts of
@@ -1417,6 +1417,17 @@ namespace FLACfrontend {
 			//
 			// The merge key includes the parent folder path, so that results of
 			// STEP 4 for different parents never collide in the Groups dictionary.
+
+			// Build reverse index: file -> current group key.
+			// This reduces the cost of moving files during sibling merging from O(N^2) to O(N).
+			Dictionary<String^, String^>^ owner =
+				gcnew Dictionary<String^, String^>(StringComparer::OrdinalIgnoreCase);
+			for each (KeyValuePair<String^, List<String^>^> g in r->Groups) {
+				for each (String ^ f in g.Value) {
+					owner[f] = g.Key;
+				}
+			}
+
 			Dictionary<String^, List<String^>^>^ parentToFolders =
 				gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
 
@@ -1586,15 +1597,23 @@ namespace FLACfrontend {
 					if (!r->Groups->ContainsKey(mergeKey))
 						r->Groups->Add(mergeKey, gcnew List<String^>());
 
+					// O(1) file transfer using the reverse index.
 					for each (String ^ f in generationFiles) {
-						List<String^>^ keysContaining = gcnew List<String^>();
-						for each (String ^ gk in r->Groups->Keys)
-							if (r->Groups[gk]->Contains(f)) keysContaining->Add(gk);
-						for each (String ^ gk in keysContaining) r->Groups[gk]->Remove(f);
-						r->Groups[mergeKey]->Add(f);
+						String^ oldKey = nullptr;
+						if (owner->TryGetValue(f, oldKey)) {
+							if (oldKey != mergeKey) {
+								r->Groups[oldKey]->Remove(f);
+								r->Groups[mergeKey]->Add(f);
+								owner[f] = mergeKey;
+							}
+						}
+						else {
+							// Fallback: file wasn't in the index (should not happen, but safe)
+							r->Groups[mergeKey]->Add(f);
+							owner[f] = mergeKey;
+						}
 					}
 				}
-
 				r->MergedByTags++;
 			}
 
