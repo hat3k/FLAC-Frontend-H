@@ -162,6 +162,8 @@ namespace FLACfrontend {
 	private: System::Windows::Forms::RadioButton^ radioButtonReplayGainAlbum_By_Folder;
 	private: System::Windows::Forms::RadioButton^ radioButtonReplayGainAlbum_By_Tags;
 	private: String^ ignoredVersion;
+	private: bool isCheckingForUpdate;
+
 	private: System::Windows::Forms::Button^ btnViewTags;
 	private: String^ lastOutputDirectory;
 
@@ -1295,13 +1297,57 @@ namespace FLACfrontend {
 		}
 	}
 	private: void CheckForUpdate() {
-		try {
-			// Enable modern TLS protocols for secure connection
-			ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(3072 | 768 | 192); // TLS 1.0, 1.1 and 1.2
+		// Guard against overlapping checks: with the async pattern the
+		// window between the call and the completion callback now spans
+		// seconds of network latency, so two triggers (Form1_Shown and
+		// the preferences checkbox) can overlap.
+		if (isCheckingForUpdate) {
+			return;
+		}
+		isCheckingForUpdate = true;
 
-			// Download latest version string from GitHub
-			WebClient^ client = gcnew WebClient();
-			String^ latestFullVersion = client->DownloadString("https://raw.githubusercontent.com/hat3k/FLAC-Frontend-H/master/version.txt")->Trim();
+		// Enable modern TLS protocols for secure connection.
+		// Must be set BEFORE the request starts: .NET Framework 4.0 does not
+		// enable TLS 1.2 by default.
+		ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(3072 | 768 | 192); // TLS 1.0, 1.1 and 1.2
+
+		// Asynchronous check: DownloadStringAsync returns immediately,
+		// so the UI thread is never blocked while the request is in flight.
+		// WebClient marshals the completion callback back to the UI thread,
+		// so the dialogs below are safe without Invoke.
+		WebClient^ client = gcnew WebClient();
+		client->DownloadStringCompleted += gcnew DownloadStringCompletedEventHandler(this, &Form1::CheckForUpdate_Completed);
+		client->DownloadStringAsync(gcnew Uri("https://raw.githubusercontent.com/hat3k/FLAC-Frontend-H/master/version.txt"));
+	}
+
+	private: void CheckForUpdate_Completed(Object^ sender, DownloadStringCompletedEventArgs^ e) {
+		isCheckingForUpdate = false;
+
+		WebClient^ client = safe_cast<WebClient^>(sender);
+
+		try {
+			// No network at startup is a normal situation: a silent background
+			// check must never show an error dialog to the user.
+			if (e->Error != nullptr || e->Cancelled) {
+				return;
+			}
+			if (this->IsDisposed) {
+				// The form was closed while the request was in flight.
+				return;
+			}
+
+			String^ latestFullVersion = nullptr;
+			try {
+				latestFullVersion = e->Result->Trim();
+			}
+			catch (Exception^) {
+				// Empty or malformed response: nothing to compare.
+				return;
+			}
+
+			if (String::IsNullOrEmpty(latestFullVersion)) {
+				return;
+			}
 
 			// Get current version from programVersion field
 			String^ currentFullVersion = this->programVersion;
@@ -1326,7 +1372,12 @@ namespace FLACfrontend {
 
 				if (result == ::DialogResult::Yes) {
 					// Open releases page
-					Process::Start("https://github.com/hat3k/FLAC-Frontend-H/releases");
+					try {
+						Process::Start("https://github.com/hat3k/FLAC-Frontend-H/releases");
+					}
+					catch (Exception^) {
+						// Ignore if no default browser is associated or Process::Start fails
+					}
 				}
 				else if (result == ::DialogResult::Cancel) {
 					// User clicked "Cancel = Ignore this version"
@@ -1335,9 +1386,9 @@ namespace FLACfrontend {
 				}
 			}
 		}
-		catch (Exception^ ex) {
-			// Show error message if network or protocol issues occur
-			MessageBox::Show("Error checking for updates:\n" + ex->Message, "Network Error", MessageBoxButtons::OK, MessageBoxIcon::Error);
+		finally {
+			// Guaranteed disposal of the WebClient on every exit path.
+			delete client;
 		}
 	}
 	private: Version^ ParseVersion(String^ versionStr)
@@ -2884,13 +2935,15 @@ namespace FLACfrontend {
 			}
 			bytes = gcnew array<Byte>((int)stream->Length);
 
-			// Loop to ensure all bytes are read, as Stream::Read may return fewer bytes than requested.
-			int totalRead = 0;
-			int bytesToRead = bytes->Length;
-			while (totalRead < bytesToRead) {
-				int read = stream->Read(bytes, totalRead, bytesToRead - totalRead);
-				if (read <= 0) break; // EOF or error
-				totalRead += read;
+			// Stream::Read may legitimately return fewer bytes than requested
+			// Fill in a loop until the buffer is complete or the stream
+			// reports EOF. A short read leaves zeros in the tail; the CIDA bound
+			// checks below (cidl and aoffset against the blob length) then
+			// reject the truncated blob instead of parsing garbage.
+			for (int filled = 0; filled < bytes->Length; ) {
+				int n = stream->Read(bytes, filled, bytes->Length - filled);
+				if (n <= 0) break;
+				filled += n;
 			}
 		}
 		else {
