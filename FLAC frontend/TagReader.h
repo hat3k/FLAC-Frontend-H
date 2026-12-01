@@ -1910,6 +1910,20 @@ namespace FLACfrontend {
 		//  PRIVATE - 3. STRING DECODING HELPERS
 		// =====================================================================
 
+
+		// Shared UTF-8 encoders. A UTF8Encoding instance is immutable and
+		// GetString is thread-safe, so one instance per configuration serves both
+		// the sequential and the parallel tag reading paths.
+		static initonly UTF8Encoding^ StrictUtf8;    // (false, true): throws on invalid bytes
+		static initonly UTF8Encoding^ LosslessUtf8;  // (false, false): U+FFFD replacement, never throws
+
+		// Type initializer: runs once, before the first use of any TagReader member.
+		static TagReader()
+		{
+			StrictUtf8 = gcnew UTF8Encoding(false, true);
+			LosslessUtf8 = gcnew UTF8Encoding(false, false);
+		}
+
 		/// <summary>
 		/// Decodes a byte range as UTF-8, falling back to a legacy single-byte
 		/// code page when the bytes are not valid UTF-8 or contain U+FFFD
@@ -1950,7 +1964,7 @@ namespace FLACfrontend {
 			{
 				try
 				{
-					UTF8Encoding^ strictUtf8 = gcnew UTF8Encoding(false, true);
+					UTF8Encoding^ strictUtf8 = StrictUtf8;
 					String^ s = strictUtf8->GetString(data, offset, length - trim);
 					if (s->IndexOf((wchar_t)0xFFFD) < 0)
 						return s;
@@ -2076,7 +2090,7 @@ namespace FLACfrontend {
 					{
 						try
 						{
-							UTF8Encoding^ strictUtf8 = gcnew UTF8Encoding(false, true);
+							UTF8Encoding^ strictUtf8 = StrictUtf8;
 							String^ s = strictUtf8->GetString(data, offset, realLen - trim);
 							if (s->IndexOf((wchar_t)0xFFFD) < 0)
 								return s;
@@ -2403,7 +2417,7 @@ namespace FLACfrontend {
 			if (commentCount < 0 || commentCount >(len - pos) / 4)
 				return;
 
-			UTF8Encoding^ utf8 = gcnew UTF8Encoding(false, false);
+			UTF8Encoding^ utf8 = LosslessUtf8;
 
 			for (int i = 0; i < commentCount; i++)
 			{
