@@ -59,7 +59,6 @@ namespace FLACfrontend {
 			InitializeComponent();
 			this->AdvDialog = (gcnew Advanced_options());
 			this->PreferencesDialog = gcnew Preferences();
-			this->CommandLineHelpDialog = gcnew CommandLineHelp();
 			this->programVersion = "2.2 build 20260913";
 			this->ignoredVersion = nullptr;
 			this->loadedFilePaths = gcnew Dictionary<String^, int>(StringComparer::OrdinalIgnoreCase);
@@ -127,7 +126,6 @@ namespace FLACfrontend {
 
 	private: Advanced_options^ AdvDialog;
 	private: Preferences^ PreferencesDialog;
-	private: CommandLineHelp^ CommandLineHelpDialog;
 	private: System::Windows::Forms::ToolTip^ ttHelp;
 	private: System::Windows::Forms::Button^ btnAbout;
 
