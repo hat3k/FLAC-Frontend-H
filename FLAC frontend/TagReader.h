@@ -1418,13 +1418,24 @@ namespace FLACfrontend {
 			// the same ALBUM + YEAR + DISCTOTAL > 1, we treat them as parts of
 			// one multi-disc release and merge them.
 			//
-			// The set is skipped ONLY when EVERY folder in it was actually
-			// deferred to STEP 3.1b. STEP 3.1b keys include the parent path, so it
-			// never merges two sibling folders of one release; folders whose disc
-			// set is INCOMPLETE were grouped by tags in STEP 2.2-2.4 and MUST be
-			// merged here even when every file carries a MUSICBRAINZ_ALBUMID -
-			// otherwise a multi-disc album spread over sibling folders (CD1/,
-			// CD2/) gets a separate Album Gain per disc.
+			// The set is skipped when ANY folder in it was actually deferred to
+			// STEP 3.1b. STEP 3.1b keys include the parent path, so it never
+			// merges two sibling folders of one release; folders whose disc set
+			// is INCOMPLETE were grouped by tags in STEP 2.2-2.4 and must be
+			// merged here when NO sibling is a complete disc set - otherwise a
+			// multi-disc album spread over sibling folders (CD1/, CD2/) gets a
+			// separate Album Gain per disc.
+			//
+			// In a MIXED sibling set (one folder is a complete disc set and was handed off
+			// to STEP 3.1b, another is incomplete and grouped by tags) the old
+			// allDeferred gate still let STEP 4 merge, and with different rips
+			// of the same release all discs fell into one generation group via
+			// identical audio signatures. Skipping on the first deferred folder
+			// keeps every folder in the group STEP 2 / STEP 3.1b gave it. The
+			// trade-off: with inconsistent DISCTOTAL tagging across siblings
+			// (DISCTOTAL present in one folder only) the merge no longer
+			// happens - that is conservative and safer than a false merge of
+			// different rips.
 			//
 			// If among the siblings there are *copies* of the same disc
 			// (identical audio fingerprint), we must not merge them into one
@@ -1481,18 +1492,19 @@ namespace FLACfrontend {
 					for each (String ^ f in folderFiles[folder])
 						allSiblingFiles->Add(f);
 
-				// Skip this sibling set only when every folder in it was
+				// Skip this sibling set as soon as ANY folder in it was
 				// handed off to STEP 3.1b. Testing "every file has an MBID"
-				// instead was wrong - see the STEP 4 header comment above.
-				bool allDeferred = true;
+				// was wrong (see STEP 2 comment), and "every folder deferred"
+				// still merged mixed complete/incomplete sibling sets.
+				bool anyDeferred = false;
 				for each (String ^ folder in siblings) {
 					bool deferred = false;
-					if (!deferredToMb->TryGetValue(folder, deferred) || !deferred) {
-						allDeferred = false;
+					if (deferredToMb->TryGetValue(folder, deferred) && deferred) {
+						anyDeferred = true;
 						break;
 					}
 				}
-				if (allDeferred) continue;
+				if (anyDeferred) continue;
 
 				String^ commonAlbum = nullptr;
 				String^ commonYear = nullptr;
