@@ -2953,40 +2953,66 @@ namespace FLACfrontend {
 					// no-op, so the loop crawls through multi-gigabyte payloads. Skip
 					// oversized chunks with a 64-bit seek; the next header read then
 					// hits EOF and stops the loop cleanly.
-					if ((__int64)chunkSize - 24 > 0x7FFFFFFFLL) {
-						fs->Seek((__int64)chunkSize - 24, SeekOrigin::Current);
-						continue;
+					//
+					// The comparison must stay UNSIGNED: a signed cast of a corrupt
+					// chunkSize larger than Int64::MaxValue turns the value negative,
+					// the guard would silently pass it and the (int) cast below would
+					// truncate it unpredictably. With chunkSize >= 24 guaranteed by
+					// the check above, the unsigned subtraction cannot underflow.
+					if (chunkSize - 24 > 0x7FFFFFFFull) {
+						// Clamp the seek offset: for a corrupt chunkSize close to
+						// 2^64 the raw value does not fit into __int64 either, and
+						// a negative seek would move the position backwards.
+						unsigned __int64 rawSkip = chunkSize - 24;
+						__int64 skip = (rawSkip <= 0x7FFFFFFFFFFFFFFFull)
+							? (__int64)rawSkip
+							: (__int64)0x7FFFFFFFFFFFFFFFll;
+						fs->Seek(skip, SeekOrigin::Current);
 					}
-					int payloadSize = (int)(chunkSize - 24);
+					else {
+						int payloadSize = (int)(chunkSize - 24);
 
-					if (BytesEqual(chunkHeader, 0, GuidList(), 16))
-					{
-						array<Byte>^ listType = gcnew array<Byte>(16);
-						if (ReadExact(fs, listType, 16) != 16)
-							break;
-
-						if (BytesEqual(listType, 0, GuidInfo(), 16))
+						if (BytesEqual(chunkHeader, 0, GuidList(), 16))
 						{
-							int remaining = payloadSize - 16;
-							array<Byte>^ infoData = ReadBlock(fs, remaining);
-							if (infoData == nullptr) break;
-							ParseRiffInfoChunk(infoData, infoTags);
+							array<Byte>^ listType = gcnew array<Byte>(16);
+							if (ReadExact(fs, listType, 16) != 16)
+								break;
+
+							if (BytesEqual(listType, 0, GuidInfo(), 16))
+							{
+								int remaining = payloadSize - 16;
+								array<Byte>^ infoData = ReadBlock(fs, remaining);
+								if (infoData == nullptr) break;
+								ParseRiffInfoChunk(infoData, infoTags);
+							}
+							else
+							{
+								SkipBytes(fs, payloadSize - 16);
+							}
+						}
+						else if (BytesEqual(chunkHeader, 0, GuidId3(), 16))
+						{
+							array<Byte>^ data = ReadBlock(fs, payloadSize);
+							if (data == nullptr) break;
+							ParseId3v2(data, id3Tags);
 						}
 						else
 						{
-							SkipBytes(fs, payloadSize - 16);
+							SkipBytes(fs, payloadSize);
 						}
 					}
-					else if (BytesEqual(chunkHeader, 0, GuidId3(), 16))
-					{
-						array<Byte>^ data = ReadBlock(fs, payloadSize);
-						if (data == nullptr) break;
-						ParseId3v2(data, id3Tags);
-					}
-					else
-					{
-						SkipBytes(fs, payloadSize);
-					}
+
+					// Wave64 requires chunk data to be 8-byte aligned: every chunk
+					// footprint (24-byte GUID header + payload) is padded up to a
+					// multiple of 8. Legal files already store sizes that are
+					// multiples of 8, so pad is 0 and this seek is a no-op for them.
+					// For non-conforming files with an odd payload length this skip
+					// keeps the next chunk header read aligned instead of drifting.
+					// Every branch above ends exactly at the end of the unpadded
+					// chunk, so a single tail skip covers all paths.
+					unsigned __int64 rem = chunkSize % 8;
+					if (rem != 0)
+						SkipBytes(fs, (int)(8 - rem));
 				}
 			}
 			catch (Exception^)
