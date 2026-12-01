@@ -2786,6 +2786,17 @@ namespace FLACfrontend {
 					unsigned int chunkSize = ReadUInt32BE(chunkHeader, 4);
 					int pad = (int)(chunkSize & 1);
 
+					// Chunk sizes that exceed the int range make every
+					// (int)chunkSize cast below negative, which turns SkipBytes into a
+					// silent no-op and degenerates the parse loop into an 8-byte
+					// crawl. Seek past such a chunk as 64-bit instead of casting;
+					// tag chunks stored after a huge SSND chunk remain reachable.
+					if (chunkSize > 0x7FFFFFFFu) {
+						fs->Seek((__int64)chunkSize, SeekOrigin::Current);
+						if (pad != 0) SkipBytes(fs, 1);
+						continue;
+					}
+
 					if (chunkId == "NAME" || chunkId == "AUTH" || chunkId == "ANNO")
 					{
 						array<Byte>^ data = ReadBlock(fs, (int)chunkSize);
@@ -2903,6 +2914,16 @@ namespace FLACfrontend {
 
 					unsigned __int64 chunkSize = ReadUInt64LE(chunkHeader, 16);
 					if (chunkSize < 24) break;
+
+					// Wave64 sizes are 64-bit and legal files may exceed 2 GiB.
+					// A plain (int) cast truncates such sizes and SkipBytes becomes a
+					// no-op, so the loop crawls through multi-gigabyte payloads. Skip
+					// oversized chunks with a 64-bit seek; the next header read then
+					// hits EOF and stops the loop cleanly.
+					if ((__int64)chunkSize - 24 > 0x7FFFFFFFLL) {
+						fs->Seek((__int64)chunkSize - 24, SeekOrigin::Current);
+						continue;
+					}
 					int payloadSize = (int)(chunkSize - 24);
 
 					if (BytesEqual(chunkHeader, 0, GuidList(), 16))
