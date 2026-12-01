@@ -2673,7 +2673,19 @@ namespace FLACfrontend {
 
 		// === 5. Test files in dynamic batches based on the command-line length limit ===
 		String^ currentBatchArgs = args;
+
+		// Deduplicate the list the same way btnEncode_Click and
+		// btnDecode_Click do. When "Do not add duplicates" is disabled the
+		// same path can appear several times, and without dedup each copy
+		// gets tested (or fingerprinted) again, doubling the work.
+		Dictionary<String^, bool>^ seenFiles =
+			gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
+
 		for each (String ^ filePath in lstFiles->Items) {
+			if (seenFiles->ContainsKey(filePath)) {
+				continue;
+			}
+			seenFiles->Add(filePath, true);
 			String^ fileArg = "\"" + filePath + "\" ";
 			if (flacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
 				Process^ p = gcnew Process();
@@ -2745,7 +2757,19 @@ namespace FLACfrontend {
 
 		// === 4. Show MD5 sums in dynamic batches based on the command-line length limit ===
 		String^ currentBatchArgs = args;
+
+		// Deduplicate the list the same way btnEncode_Click,
+		// btnDecode_Click and btnTest_Click do. When "Do not add duplicates"
+		// is disabled the same path can appear several times, and without
+		// dedup each copy gets fingerprinted again, doubling the work.
+		Dictionary<String^, bool>^ seenFiles =
+			gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
+
 		for each (String ^ filePath in lstFiles->Items) {
+			if (seenFiles->ContainsKey(filePath)) {
+				continue;
+			}
+			seenFiles->Add(filePath, true);
 			String^ fileArg = "\"" + filePath + "\" ";
 			if (metaflacExePrefixLen + currentBatchArgs->Length + fileArg->Length > MAX_CMD_LENGTH) {
 				Process^ p = gcnew Process();
