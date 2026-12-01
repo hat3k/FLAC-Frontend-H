@@ -1096,6 +1096,15 @@ namespace FLACfrontend {
 			Dictionary<String^, List<String^>^>^ mbGroups =
 				gcnew Dictionary<String^, List<String^>^>(StringComparer::OrdinalIgnoreCase);
 
+			// Folders actually handed off to STEP 3.1b (complete disc set
+			// inside the folder). STEP 3.1b is fully responsible ONLY for these;
+			// every other sibling set must stay mergeable in STEP 4, even when
+			// all its files carry a MUSICBRAINZ_ALBUMID. Keying the skip on
+			// "every file has an MBID" was wrong: a multi-disc release split
+			// over CD1/ + CD2/ never reaches STEP 3.1b (each folder alone is an
+			// incomplete disc set), so it must be merged by tags in STEP 4.
+			Dictionary<String^, bool>^ deferredToMb =
+				gcnew Dictionary<String^, bool>(StringComparer::OrdinalIgnoreCase);
 			for each (KeyValuePair<String^, List<String^>^> folder in folderFiles) {
 				String^ folderPath = folder.Key;
 				List<String^>^ folderFileList = folder.Value;
@@ -1131,10 +1140,13 @@ namespace FLACfrontend {
 						if (!mbGroups->ContainsKey(mbKey))
 							mbGroups->Add(mbKey, gcnew List<String^>());
 						for each (String ^ f in folderFileList) mbGroups[mbKey]->Add(f);
+						// Remember the hand-off so STEP 4 can tell a folder
+						// that STEP 3.1b really owns from one that merely has MBIDs.
+						deferredToMb[folderPath] = true;
 						continue;
 					}
 					// Disc set is incomplete (e.g. only Disc 2 of 2): do NOT
-					// create an MBID group. Fall through and let STEP 3.2-3.4
+					// create an MBID group. Fall through and let STEP 2.2-2.4
 					// treat this folder as a normal tag-based folder. STEP 4
 					// may then merge it with its siblings by tags.
 				}
@@ -1271,7 +1283,15 @@ namespace FLACfrontend {
 							if (tags->ContainsKey(L"MUSICBRAINZ_ALBUMID")) {
 								String^ mbId = tags[L"MUSICBRAINZ_ALBUMID"];
 								if (!String::IsNullOrEmpty(mbId) && mbId->Trim()->Length > 0) {
-									groupKey = L"MB: " + mbId->Trim()->ToLowerInvariant();
+									// Scope the MBID key to the folder like the
+									// TAG/VA keys below. A bare MBID key merges sibling
+									// folder copies of the same album (duplicate
+									// MUSICBRAINZ_TRACKID values) when the ALBUM tag is
+									// absent, because the copy-splitting via trackIdCounts
+									// exists only in STEP 3.1b, which these files never
+									// reach. Cross-folder merging, when it is possible at
+									// all, is provided by STEP 4.
+									groupKey = L"MB: " + mbId->Trim()->ToLowerInvariant() + L" | " + folderPath->ToLowerInvariant();
 									r->MbCount++;
 								}
 							}
@@ -1392,14 +1412,19 @@ namespace FLACfrontend {
 				}
 			}
 
-			// === STEP 4: sibling merging (only for folders not fully covered by MBID) ===
+			// === STEP 4: sibling merging (only for folders not owned by STEP 3.1b) ===
 			//
 			// For each set of sibling folders (same parent), if they all share
 			// the same ALBUM + YEAR + DISCTOTAL > 1, we treat them as parts of
-			// one multi-disc release and merge them. If even one file in the
-			// sibling set lacks a MUSICBRAINZ_ALBUMID, the set is merged by
-			// tags; if every file has an MBID, STEP 3.1b already handled it
-			// and we skip the set here.
+			// one multi-disc release and merge them.
+			//
+			// The set is skipped ONLY when EVERY folder in it was actually
+			// deferred to STEP 3.1b. STEP 3.1b keys include the parent path, so it
+			// never merges two sibling folders of one release; folders whose disc
+			// set is INCOMPLETE were grouped by tags in STEP 2.2-2.4 and MUST be
+			// merged here even when every file carries a MUSICBRAINZ_ALBUMID -
+			// otherwise a multi-disc album spread over sibling folders (CD1/,
+			// CD2/) gets a separate Album Gain per disc.
 			//
 			// If among the siblings there are *copies* of the same disc
 			// (identical audio fingerprint), we must not merge them into one
@@ -1456,22 +1481,18 @@ namespace FLACfrontend {
 					for each (String ^ f in folderFiles[folder])
 						allSiblingFiles->Add(f);
 
-				// Skip this sibling set only if EVERY file has a MUSICBRAINZ_ALBUMID,
-				// because in that case STEP 3.1b is fully responsible for grouping.
-				// If even one file lacks MBID, fall through to tag-based merging.
-				bool allHaveMBID = true;
-				for each (String ^ f in allSiblingFiles) {
-					bool hasMB = false;
-					if (tagCache->ContainsKey(f)) {
-						Dictionary<String^, String^>^ tags = tagCache[f];
-						if (tags->ContainsKey(L"MUSICBRAINZ_ALBUMID")) {
-							String^ v = tags[L"MUSICBRAINZ_ALBUMID"]->Trim();
-							if (v->Length > 0) hasMB = true;
-						}
+				// Skip this sibling set only when every folder in it was
+				// handed off to STEP 3.1b. Testing "every file has an MBID"
+				// instead was wrong - see the STEP 4 header comment above.
+				bool allDeferred = true;
+				for each (String ^ folder in siblings) {
+					bool deferred = false;
+					if (!deferredToMb->TryGetValue(folder, deferred) || !deferred) {
+						allDeferred = false;
+						break;
 					}
-					if (!hasMB) { allHaveMBID = false; break; }
 				}
-				if (allHaveMBID) continue;
+				if (allDeferred) continue;
 
 				String^ commonAlbum = nullptr;
 				String^ commonYear = nullptr;
