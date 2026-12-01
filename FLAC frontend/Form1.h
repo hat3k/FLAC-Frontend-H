@@ -2883,7 +2883,15 @@ namespace FLACfrontend {
 				stream->Position = 0;
 			}
 			bytes = gcnew array<Byte>((int)stream->Length);
-			stream->Read(bytes, 0, bytes->Length);
+
+			// Loop to ensure all bytes are read, as Stream::Read may return fewer bytes than requested.
+			int totalRead = 0;
+			int bytesToRead = bytes->Length;
+			while (totalRead < bytesToRead) {
+				int read = stream->Read(bytes, totalRead, bytesToRead - totalRead);
+				if (read <= 0) break; // EOF or error
+				totalRead += read;
+			}
 		}
 		else {
 			bytes = dynamic_cast<array<Byte>^>(obj);
