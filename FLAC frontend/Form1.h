@@ -1816,6 +1816,43 @@ namespace FLACfrontend {
 		const int MAX_CMD_LENGTH = 32500; // Real CreateProcess limit is 32767; 32500 leaves headroom.
 		bool isCustomOutputDir = (txtOutputDirectory->Text != "<< Same as input directory >>");
 
+		// Pre-flight existence check, consistent with the rest of the
+		// pre-flight logic. The directory may have been deleted, renamed, or
+		// the removable/network volume may have gone away since it was picked.
+		// Without this check every file fails one flac.exe launch at a time.
+		// Uses the long-path-safe helper instead of Directory::Exists, like
+		// every other path check in the project. An empty text box also lands
+		// here, because isCustomOutputDir is true for it.
+		if (isCustomOutputDir && !TagReader::DirectoryExistsSafe(txtOutputDirectory->Text)) {
+			MessageBox::Show(
+				this,
+				"The output directory does not exist:\r\n" + txtOutputDirectory->Text +
+				"\r\n\r\nSelect an existing directory and try again.",
+				"Output directory not found",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Error);
+			return;
+		}
+
+		// flac.exe refuses --output-prefix together with -o
+		// ("--output-prefix conflicts with -o/--output-name"), and a custom
+		// output directory is implemented via per-file -o. The prefix has to
+		// be dropped; tell the user instead of silently ignoring their option.
+		if (checkBoxAddPrefix->Checked && isCustomOutputDir) {
+			System::Windows::Forms::DialogResult prefixResult = MessageBox::Show(
+				this,
+				"The option \"Add a prefix to output filename\" is ignored when a "
+				"custom output directory is selected (flac.exe does not allow "
+				"--output-prefix together with -o).\r\n\r\n"
+				"Click YES to continue without the prefix, or NO to cancel.",
+				"Output prefix will be ignored",
+				MessageBoxButtons::YesNo,
+				MessageBoxIcon::Warning);
+			if (prefixResult != System::Windows::Forms::DialogResult::Yes) {
+				return;
+			}
+		}
+
 		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
 		String^ metaflacExePath = Path::GetFullPath("tools/metaflac.exe");
 		int flacExePrefixLen = flacExePath->Length + 3;
@@ -2359,6 +2396,19 @@ namespace FLACfrontend {
 		const int MAX_CMD_LENGTH = 32500; // Real CreateProcess limit is 32767; 32500 leaves headroom.
 		bool isCustomOutputDir = (txtOutputDirectory->Text != "<< Same as input directory >>");
 
+		// Pre-flight existence check, same as in btnEncode_Click. Uses
+		// the long-path-safe helper instead of Directory::Exists, like every
+		// other path check in the project. An empty text box also lands here.
+		if (isCustomOutputDir && !TagReader::DirectoryExistsSafe(txtOutputDirectory->Text)) {
+			MessageBox::Show(
+				this,
+				"The output directory does not exist:\r\n" + txtOutputDirectory->Text +
+				"\r\n\r\nSelect an existing directory and try again.",
+				"Output directory not found",
+				MessageBoxButtons::OK,
+				MessageBoxIcon::Error);
+			return;
+		}
 		String^ flacExePath = Path::GetFullPath("tools/flac.exe");
 		int flacExePrefixLen = flacExePath->Length + 3;
 
