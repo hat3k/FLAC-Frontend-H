@@ -1510,8 +1510,9 @@ namespace FLACfrontend {
 		txtCuesheet->Clear();
 	}
 	private: System::Void btnCueSheet_Click(System::Object^ sender, System::EventArgs^ e) {
-		openCueSheet->ShowDialog();
-		txtCuesheet->Text = openCueSheet->FileName;
+		if (openCueSheet->ShowDialog() == ::DialogResult::OK) {
+			txtCuesheet->Text = openCueSheet->FileName;
+		}
 	}
 
 		   // --------------------------------//
