@@ -61,6 +61,8 @@ namespace FLACfrontend {
 			this->PreferencesDialog = gcnew Preferences();
 			this->programVersion = "2.2 build 20260913";
 			this->ignoredVersion = nullptr;
+			this->isCheckingForUpdate = false;
+			this->isManualUpdateCheck = false;
 			this->loadedFilePaths = gcnew Dictionary<String^, int>(StringComparer::OrdinalIgnoreCase);
 			this->lastOutputDirectory = nullptr;
 
@@ -163,6 +165,7 @@ namespace FLACfrontend {
 	private: System::Windows::Forms::RadioButton^ radioButtonReplayGainAlbum_By_Tags;
 	private: String^ ignoredVersion;
 	private: bool isCheckingForUpdate;
+	private: bool isManualUpdateCheck;
 
 	private: System::Windows::Forms::Button^ btnViewTags;
 	private: String^ lastOutputDirectory;
@@ -1296,7 +1299,7 @@ namespace FLACfrontend {
 		default: return System::Diagnostics::ProcessPriorityClass::Normal;
 		}
 	}
-	private: void CheckForUpdate() {
+	private: void CheckForUpdate(bool manual) {
 		// Guard against overlapping checks: with the async pattern the
 		// window between the call and the completion callback now spans
 		// seconds of network latency, so two triggers (Form1_Shown and
@@ -1305,30 +1308,77 @@ namespace FLACfrontend {
 			return;
 		}
 		isCheckingForUpdate = true;
-
-		// Enable modern TLS protocols for secure connection.
-		// Must be set BEFORE the request starts: .NET Framework 4.0 does not
-		// enable TLS 1.2 by default.
-		ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(3072 | 768 | 192); // TLS 1.0, 1.1 and 1.2
-
-		// Asynchronous check: DownloadStringAsync returns immediately,
-		// so the UI thread is never blocked while the request is in flight.
-		// WebClient marshals the completion callback back to the UI thread,
-		// so the dialogs below are safe without Invoke.
-		WebClient^ client = gcnew WebClient();
-		client->DownloadStringCompleted += gcnew DownloadStringCompletedEventHandler(this, &Form1::CheckForUpdate_Completed);
-		client->DownloadStringAsync(gcnew Uri("https://raw.githubusercontent.com/hat3k/FLAC-Frontend-H/master/version.txt"));
+		isManualUpdateCheck = manual;
+		try {
+			// Enable modern TLS protocols for secure connection.
+			// Must be set BEFORE the request starts: .NET Framework 4.0 does not
+			// enable TLS 1.2 by default.
+			//
+			// On .NET 4.0 the SecurityProtocol setter REJECTS the Tls11/Tls12
+			// bits with NotSupportedException, and Windows XP Schannel cannot
+			// do TLS 1.2 anyway. Try the full set first; on failure fall back
+			// to TLS 1.0 so the request at least reaches the handshake and
+			// produces a diagnosable WebException instead of dying here.
+			try {
+				ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(3072 | 768 | 192); // TLS 1.0, 1.1 and 1.2
+			}
+			catch (Exception^) {
+				try {
+					ServicePointManager::SecurityProtocol = static_cast<SecurityProtocolType>(192); // TLS 1.0 only
+				}
+				catch (Exception^) {
+					// Even TLS 1.0 failed - leave the default and let the
+					// request itself fail; the completion handler will
+					// handle the error.
+				}
+			}
+			// Asynchronous check: DownloadStringAsync returns immediately,
+			// so the UI thread is never blocked while the request is in flight.
+			// WebClient marshals the completion callback back to the UI thread,
+			// so the dialogs below are safe without Invoke.
+			WebClient^ client = gcnew WebClient();
+			client->DownloadStringCompleted += gcnew DownloadStringCompletedEventHandler(this, &Form1::CheckForUpdate_Completed);
+			client->DownloadStringAsync(gcnew Uri("https://raw.githubusercontent.com/hat3k/FLAC-Frontend-H/master/version.txt"));
+		}
+		catch (Exception^ ex) {
+			// Any failure during setup (WebClient ctor, event subscription,
+			// URI parsing) is caught here. Reset the guard so future checks
+			// are not permanently blocked.
+			isCheckingForUpdate = false;
+			isManualUpdateCheck = false;
+			if (manual) {
+				// Manual check: the user explicitly asked, so give them the
+				// full diagnostic dialog (Details / Continue / Quit).
+				// Background check stays silent.
+				System::Windows::Forms::ThreadExceptionDialog^ dlg =
+					gcnew System::Windows::Forms::ThreadExceptionDialog(ex);
+				if (dlg->ShowDialog(this) == System::Windows::Forms::DialogResult::Abort) {
+					Application::Exit();
+				}
+			}
+		}
 	}
-
 	private: void CheckForUpdate_Completed(Object^ sender, DownloadStringCompletedEventArgs^ e) {
 		isCheckingForUpdate = false;
 
+		bool wasManual = isManualUpdateCheck;
+		isManualUpdateCheck = false;
 		WebClient^ client = safe_cast<WebClient^>(sender);
 
 		try {
-			// No network at startup is a normal situation: a silent background
-			// check must never show an error dialog to the user.
+			// Network error or cancellation.
 			if (e->Error != nullptr || e->Cancelled) {
+				if (wasManual && e->Error != nullptr) {
+					// Manual check: show the full diagnostic dialog
+					// (Details / Continue / Quit) with the REAL exception:
+					// WebException text, TLS-handshake stack, loaded assemblies.
+					System::Windows::Forms::ThreadExceptionDialog^ dlg =
+						gcnew System::Windows::Forms::ThreadExceptionDialog(e->Error);
+					if (dlg->ShowDialog(this) == System::Windows::Forms::DialogResult::Abort) {
+						Application::Exit();
+					}
+				}
+				// Background check (or a cancellation): silently ignore.
 				return;
 			}
 			if (this->IsDisposed) {
@@ -1385,10 +1435,27 @@ namespace FLACfrontend {
 					SaveSettings("settings.txt"); // Save ignored version
 				}
 			}
+			//else if (wasManual) {
+			//	// Manual check completed successfully but no update found:
+			//	// inform the user so they get explicit feedback.
+			//	MessageBox::Show(
+			//		this,
+			//		"You are running the latest version.",
+			//		"Update",
+			//		MessageBoxButtons::OK,
+			//		MessageBoxIcon::Information);
+			//}
+		}
+		catch (Exception^) {
+			// Unexpected failure (version parsing, dialog on a disposed form,
+			// etc.): stay silent. A failing diagnostics dialog must never
+			// become a new crash path of its own.
 		}
 		finally {
 			// Guaranteed disposal of the WebClient on every exit path.
-			delete client;
+			if (client != nullptr) {
+				delete client;
+			}
 		}
 	}
 	private: Version^ ParseVersion(String^ versionStr)
@@ -3213,7 +3280,7 @@ namespace FLACfrontend {
 		this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->CheckedChanged += gcnew System::EventHandler(this, &FLACfrontend::Form1::checkBoxCheckForUpdatesOnStartup_CheckedChanged);
 
 		if (this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked) {
-			CheckForUpdate();
+			CheckForUpdate(false);
 		}
 
 		if (!(File::Exists("tools/flac.exe"))) {
@@ -3325,7 +3392,7 @@ namespace FLACfrontend {
 	}
 	private: System::Void checkBoxCheckForUpdatesOnStartup_CheckedChanged(System::Object^ sender, System::EventArgs^ e) {
 		if (this->PreferencesDialog->checkBoxCheckForUpdatesOnStartup->Checked) {
-			CheckForUpdate();
+			CheckForUpdate(true);
 		}
 		else {
 			ignoredVersion = nullptr;
