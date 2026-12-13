@@ -59,7 +59,7 @@ namespace FLACfrontend {
 			InitializeComponent();
 			this->AdvDialog = (gcnew Advanced_options());
 			this->PreferencesDialog = gcnew Preferences();
-			this->programVersion = "2.2 build 20260913";
+			this->programVersion = "2.3 build 20261213";
 			this->ignoredVersion = nullptr;
 			this->isCheckingForUpdate = false;
 			this->isManualUpdateCheck = false;
