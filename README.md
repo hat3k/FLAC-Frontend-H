@@ -1,4 +1,4 @@
-<img src="https://github.com/user-attachments/assets/682ff289-e0fe-47ac-a340-c004661c90d7" />
+<img src="https://github.com/user-attachments/assets/1daca651-8deb-4c49-9384-559d1d9ef42d" />
 
 ![GitHub all releases](https://img.shields.io/github/downloads/hat3k/FLAC-Frontend-H/total)
 
@@ -19,6 +19,10 @@
 * Command-line options history may be saved *(visit `Preferences`)*
 * Abilty to check for updates on startup *(visit `Preferences`)*
 * Ability to set process priority for `flac.exe` and `metaflac.exe` *(visit `Preferences`)*
+* Album Gain grouping modes:
+  * **List**
+  * **Folder**
+  * **Tags**
 
 #### Removed/Moved:
 * Advanced options window
@@ -27,7 +31,8 @@
 
 
 #### Preferences window:
-<img src="https://github.com/user-attachments/assets/859f2520-8347-409f-b4e0-27084001f8ee" />
+<img src="https://github.com/user-attachments/assets/b3e92b32-c9af-44f6-bf3a-bb0bd3766f0d" />
+
 
 #### Command line help window:
 <img src="https://github.com/user-attachments/assets/e6581777-d1be-46eb-8e24-52312cd9af0e" />
