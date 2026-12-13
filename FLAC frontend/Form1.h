@@ -1360,67 +1360,265 @@ namespace FLACfrontend {
 	}
 	private: void CheckForUpdate_Completed(Object^ sender, DownloadStringCompletedEventArgs^ e) {
 		isCheckingForUpdate = false;
-
 		bool wasManual = isManualUpdateCheck;
 		isManualUpdateCheck = false;
 		WebClient^ client = safe_cast<WebClient^>(sender);
-
+		// Dialog content. Exactly one branch below fills these locals
+		// (failure report, "no update found" report, or "update available" offer);
+		// when the title stays nullptr, no dialog is shown.
+		String^ diagTitle = nullptr;
+		String^ diagCause = nullptr;
+		// Technical details are attached ONLY to failure reports: on the success
+		// paths (update offer / already latest) they are noise, so nullptr here
+		// means "build the compact dialog without a details box".
+		String^ diagDetails = nullptr;
+		// 0 = information only (single Close button),
+		// 1 = update offer (Open releases page / Ignore this version / Close).
+		int diagAction = 0;
+		// Version to remember when the user clicks "Ignore this version".
+		String^ pendingLatest = nullptr;
 		try {
-			// Network error or cancellation.
-			if (e->Error != nullptr || e->Cancelled) {
-				if (wasManual && e->Error != nullptr) {
-					// Manual check: show the full diagnostic dialog
-					// (Details / Continue / Quit) with the REAL exception:
-					// WebException text, TLS-handshake stack, loaded assemblies.
-					System::Windows::Forms::ThreadExceptionDialog^ dlg =
-						gcnew System::Windows::Forms::ThreadExceptionDialog(e->Error);
-					if (dlg->ShowDialog(this) == System::Windows::Forms::DialogResult::Abort) {
-						Application::Exit();
-					}
-				}
-				// Background check (or a cancellation): silently ignore.
-				return;
-			}
 			if (this->IsDisposed) {
 				// The form was closed while the request was in flight.
 				return;
 			}
 
-			String^ latestFullVersion = nullptr;
-			try {
-				latestFullVersion = e->Result->Trim();
-			}
-			catch (Exception^) {
-				// Empty or malformed response: nothing to compare.
-				return;
-			}
-
-			if (String::IsNullOrEmpty(latestFullVersion)) {
-				return;
-			}
-
-			// Get current version from programVersion field
-			String^ currentFullVersion = this->programVersion;
-			Version^ current = ParseVersion(currentFullVersion);
-			Version^ latest = ParseVersion(latestFullVersion);
-
-			// Compare versions
-			if (latest != nullptr && current != nullptr && latest > current) {
-				// Check if this version was already ignored
-				if (ignoredVersion != nullptr && ignoredVersion == latestFullVersion) {
-					return; // Skip showing dialog
+			// =============================================================
+			// 1. FAILURE PATH (network / TLS / HTTP errors)
+			// =============================================================
+			if (e->Error != nullptr || e->Cancelled) {
+				if (wasManual && e->Error != nullptr) {
+					System::Exception^ ex = e->Error;
+					// --- Structural classification -----------------------
+					// Only exception TYPES and stable enum values are inspected
+					// (WebExceptionStatus, SocketException.ErrorCode). No exception
+					// message text is parsed anywhere, so a wording change in
+					// .NET or in a localized Windows can never produce a wrong
+					// diagnosis: an unrecognized case falls into the generic
+					// branch and still shows the full technical details below.
+					String^ cause = nullptr;
+					System::Net::WebException^ wex = dynamic_cast<System::Net::WebException^>(ex);
+					System::Net::Sockets::SocketException^ sex = dynamic_cast<System::Net::Sockets::SocketException^>(ex);
+					if (wex != nullptr) {
+						switch (wex->Status) {
+						case System::Net::WebExceptionStatus::NameResolutionFailure:
+						case System::Net::WebExceptionStatus::ProxyNameResolutionFailure:
+							cause = "The update server name could not be resolved.\r\n"
+								"Check the internet connection, DNS and proxy settings.";
+							break;
+						case System::Net::WebExceptionStatus::ConnectFailure:
+							cause = "Could not connect to the update server.\r\n"
+								"The network may be offline, or a firewall/proxy blocks the connection.";
+							break;
+						case System::Net::WebExceptionStatus::Timeout:
+							cause = "The update server did not respond in time.";
+							break;
+						case System::Net::WebExceptionStatus::SecureChannelFailure:
+						case System::Net::WebExceptionStatus::TrustFailure:
+							cause = "The secure (TLS) channel could not be established.\r\n"
+								"This Windows version may not support the TLS protocol the server requires.";
+							break;
+						case System::Net::WebExceptionStatus::SendFailure:
+							// A send abort on this stack is the typical signature of a
+							// server rejecting the client's TLS handshake (the client
+							// could only offer TLS 1.0/1.1). Worded as "usually"
+							// because SendFailure can also mean a plain connection reset.
+							cause = "The connection was aborted while sending the request.\r\n"
+								"On older Windows versions this usually means the server rejected\r\n"
+								"the TLS protocol offered by this system.";
+							break;
+						case System::Net::WebExceptionStatus::ReceiveFailure:
+							cause = "The connection was aborted while receiving the response.";
+							break;
+						case System::Net::WebExceptionStatus::ProtocolError: {
+							System::Net::HttpWebResponse^ resp = dynamic_cast<System::Net::HttpWebResponse^>(wex->Response);
+							if (resp != nullptr) {
+								cause = "The update server returned HTTP error "
+									+ ((int)resp->StatusCode).ToString() + " ("
+									+ resp->StatusCode.ToString() + ").";
+							}
+							else {
+								cause = "The update server returned a protocol error.";
+							}
+							break;
+						}
+						default:
+							cause = "The update check failed with a network error\r\n("
+								+ wex->Status.ToString() + ").";
+							break;
+						}
+					}
+					else if (sex != nullptr) {
+						cause = "Network socket error (Winsock code " + sex->ErrorCode.ToString() + ").";
+					}
+					else if (dynamic_cast<System::NotSupportedException^>(ex) != nullptr) {
+						cause = "This system does not support the security protocol (TLS)\r\nrequired to reach the update server.";
+					}
+					else {
+						cause = "The update check failed with an unexpected error.";
+					}
+					// --- Technical details (failures only) ------------------
+					// Full exception chain + status + stack trace, shown as-is.
+					// Nothing is interpreted here: this is raw diagnostics for
+					// bug reports.
+					System::Text::StringBuilder^ tech = gcnew System::Text::StringBuilder();
+					tech->AppendLine("Exception chain:");
+					System::Exception^ cur = ex;
+					int level = 0;
+					while (cur != nullptr) {
+						tech->AppendLine("  [" + level + "] " + cur->GetType()->FullName + ": " + cur->Message);
+						cur = cur->InnerException;
+						level++;
+					}
+					if (wex != nullptr) {
+						tech->AppendLine("WebException.Status: " + wex->Status.ToString());
+						System::Net::HttpWebResponse^ resp2 = dynamic_cast<System::Net::HttpWebResponse^>(wex->Response);
+						if (resp2 != nullptr) {
+							tech->AppendLine("HTTP status: " + ((int)resp2->StatusCode).ToString() + " " + resp2->StatusCode.ToString());
+						}
+					}
+					tech->AppendLine();
+					tech->AppendLine("Stack trace (outer exception):");
+					tech->AppendLine(ex->StackTrace);
+					diagTitle = L"Update check failed";
+					diagCause = cause +
+						"\r\n\r\nYou can check for new versions manually:\r\nhttps://github.com/hat3k/FLAC-Frontend-H/releases";
+					diagDetails = tech->ToString();
+					diagAction = 0;
 				}
+				// Background check (or a cancellation): silently ignore.
+			}
 
-				// Show update dialog with "Cancel = Ignore" option
-				System::Windows::Forms::DialogResult result = MessageBox::Show(
-					this,
-					"A new version is available!\n\nCurrent version:\t" + currentFullVersion + "\nLatest version:\t" + latestFullVersion + "\n\nNote: Click 'Cancel' to ignore this version." + "\n\nDo you want to open the releases page?",
-					"Update",
-					MessageBoxButtons::YesNoCancel,
-					MessageBoxIcon::Information
-				);
+			// =============================================================
+			// 2. SUCCESS PATH (no technical details attached)
+			// =============================================================
+			else {
+				String^ latestFullVersion = nullptr;
+				try {
+					latestFullVersion = e->Result->Trim();
+				}
+				catch (Exception^) {
+					// Empty or malformed response: nothing to compare.
+					latestFullVersion = nullptr;
+				}
+				if (!String::IsNullOrEmpty(latestFullVersion)) {
+					// Get current version from programVersion field
+					String^ currentFullVersion = this->programVersion;
+					Version^ current = ParseVersion(currentFullVersion);
+					Version^ latest = ParseVersion(latestFullVersion);
+					bool updateAvailable = (latest != nullptr && current != nullptr && latest > current);
+					if (updateAvailable) {
+						// A version the user already ignored produces no dialog at all.
+						if (!(ignoredVersion != nullptr && ignoredVersion == latestFullVersion)) {
+							diagTitle = L"A new version is available";
+							diagCause = "A new version of FLAC Frontend-H is available.\r\n\r\n"
+								"Current version:\t" + currentFullVersion +
+								"\r\nLatest version:\t" + latestFullVersion +
+								"\r\n\r\nOpen the releases page, ignore this version, or close this window.";
+							diagDetails = nullptr;   // compact dialog, no diagnostics
+							diagAction = 1;
+							pendingLatest = latestFullVersion;
+						}
+					}
+					else if (wasManual) {
+						// Manual check completed successfully but no update found:
+						// report it in the SAME window family as every other outcome,
+						// so the user gets explicit feedback that the check DID run.
+						diagTitle = L"Update check";
+						diagCause = "You are running the latest version.\r\n\r\n"
+							"Current version:\t" + currentFullVersion +
+							"\r\nLatest version:\t" + latestFullVersion;
+						diagDetails = nullptr;   // compact dialog, no diagnostics
+						diagAction = 0;
+					}
+					// Background check with no update: silently ignore.
+				}
+			}
 
-				if (result == ::DialogResult::Yes) {
+			// =============================================================
+			// 3. THE SINGLE DIALOG (details box only when diagDetails != nullptr)
+			// =============================================================
+			if (diagTitle != nullptr) {
+				// --- Compact dialog, built inline ---------------------------
+				// No event handlers are needed: the details box is a native
+				// read-only TextBox (click + Ctrl+A, Ctrl+C works out of the box)
+				// and every button works through its DialogResult. This keeps the
+				// whole feature inside this single method, and the same window
+				// family now serves the failure report, the "no update" report,
+				// the "update available" offer and (separately) the About window.
+				System::Windows::Forms::Form^ dlg = gcnew System::Windows::Forms::Form();
+				dlg->Text = diagTitle;
+				dlg->FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedDialog;
+				dlg->MaximizeBox = false;
+				dlg->MinimizeBox = false;
+				dlg->ShowInTaskbar = false;
+				dlg->StartPosition = System::Windows::Forms::FormStartPosition::CenterParent;
+				System::Windows::Forms::Label^ lblCause = gcnew System::Windows::Forms::Label();
+				lblCause->Location = System::Drawing::Point(12, 12);
+				lblCause->AutoSize = true;
+				lblCause->MaximumSize = System::Drawing::Size(456, 0);
+				lblCause->Text = diagCause;
+				dlg->Controls->Add(lblCause);
+				int buttonsTop;
+				if (diagDetails != nullptr) {
+					// Failure report: fixed tall window with the details box.
+					dlg->ClientSize = System::Drawing::Size(480, 320);
+					System::Windows::Forms::Label^ lblDetails = gcnew System::Windows::Forms::Label();
+					lblDetails->Location = System::Drawing::Point(12, lblCause->Bottom + 10);
+					lblDetails->AutoSize = true;
+					lblDetails->Text = L"Technical details (click inside and press Ctrl+A, Ctrl+C to copy):";
+					dlg->Controls->Add(lblDetails);
+					System::Windows::Forms::TextBox^ txtDetails = gcnew System::Windows::Forms::TextBox();
+					txtDetails->Multiline = true;
+					txtDetails->ReadOnly = true;
+					txtDetails->ScrollBars = System::Windows::Forms::ScrollBars::Vertical;
+					txtDetails->WordWrap = false;
+					txtDetails->Location = System::Drawing::Point(12, lblDetails->Bottom + 4);
+					txtDetails->Size = System::Drawing::Size(456, System::Math::Max(80, 320 - (lblDetails->Bottom + 4) - 45));
+					txtDetails->Text = diagDetails;
+					txtDetails->SelectionStart = 0;
+					txtDetails->SelectionLength = 0;
+					dlg->Controls->Add(txtDetails);
+					buttonsTop = 320 - 35;
+				}
+				else {
+					// Success paths: height follows the message, no details box.
+					int h = System::Math::Max(140, lblCause->Bottom + 45);
+					dlg->ClientSize = System::Drawing::Size(480, h);
+					buttonsTop = h - 35;
+				}
+				System::Windows::Forms::Button^ btnClose = gcnew System::Windows::Forms::Button();
+				btnClose->Text = L"Close";
+				btnClose->DialogResult = System::Windows::Forms::DialogResult::Cancel;
+				btnClose->Size = System::Drawing::Size(75, 23);
+				btnClose->Location = System::Drawing::Point(dlg->ClientSize.Width - 87, buttonsTop);
+				dlg->Controls->Add(btnClose);
+				dlg->CancelButton = btnClose;
+				System::Windows::Forms::Button^ btnOpen = nullptr;
+				if (diagAction == 1) {
+					// Update offer: two extra buttons
+					System::Windows::Forms::Button^ btnIgnore = gcnew System::Windows::Forms::Button();
+					btnIgnore->Text = L"Ignore this version";
+					btnIgnore->DialogResult = System::Windows::Forms::DialogResult::Ignore;
+					btnIgnore->Size = System::Drawing::Size(110, 23);
+					btnIgnore->Location = System::Drawing::Point(btnClose->Left - 8 - btnIgnore->Width, buttonsTop);
+					dlg->Controls->Add(btnIgnore);
+					btnOpen = gcnew System::Windows::Forms::Button();
+					btnOpen->Text = L"Open releases page";
+					btnOpen->DialogResult = System::Windows::Forms::DialogResult::Yes;
+					btnOpen->Size = System::Drawing::Size(130, 23);
+					btnOpen->Location = System::Drawing::Point(btnIgnore->Left - 8 - btnOpen->Width, buttonsTop);
+					dlg->Controls->Add(btnOpen);
+					dlg->AcceptButton = btnOpen;
+				}
+				else {
+					dlg->AcceptButton = btnClose;
+				}
+				// Open with focus on the default button, never inside the details
+				// box: no caret, no accidental selection when the dialog appears.
+				dlg->ActiveControl = (btnOpen != nullptr) ? btnOpen : btnClose;
+				System::Windows::Forms::DialogResult result = dlg->ShowDialog(this);
+				if (result == System::Windows::Forms::DialogResult::Yes) {
 					// Open releases page
 					try {
 						Process::Start("https://github.com/hat3k/FLAC-Frontend-H/releases");
@@ -1429,22 +1627,13 @@ namespace FLACfrontend {
 						// Ignore if no default browser is associated or Process::Start fails
 					}
 				}
-				else if (result == ::DialogResult::Cancel) {
-					// User clicked "Cancel = Ignore this version"
-					ignoredVersion = latestFullVersion;
+				else if (result == System::Windows::Forms::DialogResult::Ignore) {
+					// User chose "Ignore this version"
+					ignoredVersion = pendingLatest;
 					SaveSettings("settings.txt"); // Save ignored version
 				}
+				// Cancel/Close: nothing to do.
 			}
-			//else if (wasManual) {
-			//	// Manual check completed successfully but no update found:
-			//	// inform the user so they get explicit feedback.
-			//	MessageBox::Show(
-			//		this,
-			//		"You are running the latest version.",
-			//		"Update",
-			//		MessageBoxButtons::OK,
-			//		MessageBoxIcon::Information);
-			//}
 		}
 		catch (Exception^) {
 			// Unexpected failure (version parsing, dialog on a disposed form,
@@ -1770,19 +1959,42 @@ namespace FLACfrontend {
 		if (String::IsNullOrEmpty(flacVersion)) {
 			flacVersion = "not available";
 		}
-		String^ message = "FLAC Frontend-H v" + this->programVersion + "\n"
-			"Using FLAC version: " + flacVersion + "\n\n"
-			"Do you want to visit project's homepage?\n"
-			"https://github.com/hat3k/FLAC-Frontend-H";
-
-		System::Windows::Forms::DialogResult result = MessageBox::Show(
-			message,
-			"About",
-			MessageBoxButtons::YesNo,
-			MessageBoxIcon::Information,
-			MessageBoxDefaultButton::Button1);
-
-		if (result == ::DialogResult::Yes) {
+		// About window in the same style as the update-check dialogs: a small
+		// fixed form centered over the main window instead of a MessageBox.
+		System::Windows::Forms::Form^ aboutDlg = gcnew System::Windows::Forms::Form();
+		aboutDlg->Text = L"About";
+		aboutDlg->FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedDialog;
+		aboutDlg->MaximizeBox = false;
+		aboutDlg->MinimizeBox = false;
+		aboutDlg->ShowInTaskbar = false;
+		aboutDlg->StartPosition = System::Windows::Forms::FormStartPosition::CenterParent;
+		System::Windows::Forms::Label^ lblAbout = gcnew System::Windows::Forms::Label();
+		lblAbout->Location = System::Drawing::Point(12, 12);
+		lblAbout->AutoSize = true;
+		lblAbout->MaximumSize = System::Drawing::Size(456, 0);
+		lblAbout->Text = "FLAC Frontend-H v" + this->programVersion +
+			"\r\nUsing FLAC version: " + flacVersion +
+			"\r\n\r\nProject homepage:\r\nhttps://github.com/hat3k/FLAC-Frontend-H";
+		aboutDlg->Controls->Add(lblAbout);
+		int h = System::Math::Max(140, lblAbout->Bottom + 45);
+		aboutDlg->ClientSize = System::Drawing::Size(480, h);
+		int buttonsTop = h - 35;
+		System::Windows::Forms::Button^ btnClose = gcnew System::Windows::Forms::Button();
+		btnClose->Text = L"Close";
+		btnClose->DialogResult = System::Windows::Forms::DialogResult::Cancel;
+		btnClose->Size = System::Drawing::Size(75, 23);
+		btnClose->Location = System::Drawing::Point(aboutDlg->ClientSize.Width - 87, buttonsTop);
+		aboutDlg->Controls->Add(btnClose);
+		System::Windows::Forms::Button^ btnHome = gcnew System::Windows::Forms::Button();
+		btnHome->Text = L"Open homepage";
+		btnHome->DialogResult = System::Windows::Forms::DialogResult::Yes;
+		btnHome->Size = System::Drawing::Size(110, 23);
+		btnHome->Location = System::Drawing::Point(btnClose->Left - 8 - btnHome->Width, buttonsTop);
+		aboutDlg->Controls->Add(btnHome);
+		aboutDlg->AcceptButton = btnHome;
+		aboutDlg->CancelButton = btnClose;
+		aboutDlg->ActiveControl = btnHome;
+		if (aboutDlg->ShowDialog(this) == System::Windows::Forms::DialogResult::Yes) {
 			try {
 				Process::Start("https://github.com/hat3k/FLAC-Frontend-H");
 			}
